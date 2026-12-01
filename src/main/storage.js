@@ -3,12 +3,12 @@
 /**
  * 本地存储层（主进程）。
  *
- * 对应需求第八章：
+ * 设计约束：
  *  - 数据放在 app.getPath('userData')，绝不写入安装目录。
  *  - 每个文件带 schema 版本号，解析失败时备份损坏文件并回退默认值，不崩溃。
- *  - 原子写入（临时文件 + rename），避免写一半断电导致文件损坏。
- *  - 写入失败返回错误对象，由界面提示用户，不静默吞掉。
- *  - 只保存任务、设置、计时/统计聚合数据，不记录任何输入、浏览或截图内容。
+ *  - 原子写入（写临时文件 + fsync + rename），失败时清理残留 .tmp 文件。
+ *  - 写入失败返回结构化错误，由界面提示用户，不静默吞掉。
+ *  - 支持按需单文件读写（loadOne / saveOne）与批量加载（loadAll），每次加载返回独立 issues 避免累积重复。
  */
 
 const fs = require('node:fs');
@@ -26,17 +26,29 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-/** 原子写：先写临时文件并 fsync，再 rename 覆盖 */
+function safeUnlink(filePath) {
+  try {
+    fs.unlinkSync(filePath);
+  } catch (_) {
+    /* 忽略清理失败 */
+  }
+}
+
+/** 原子写：先写临时文件并 fsync，再 rename 覆盖；失败时清理临时文件 */
 function writeJsonAtomic(target, data) {
   const dir = path.dirname(target);
-  const tmp = path.join(dir, '.' + path.basename(target) + '.' + process.pid + '.tmp');
+  const stamp = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+  const tmp = path.join(dir, '.' + path.basename(target) + '.' + process.pid + '.' + stamp + '.tmp');
   const payload = JSON.stringify(data, null, 2);
   let fd = null;
   try {
     fd = fs.openSync(tmp, 'w');
     fs.writeSync(fd, payload, 0, 'utf8');
     fs.fsyncSync(fd);
-  } finally {
+    fs.closeSync(fd);
+    fd = null;
+    fs.renameSync(tmp, target);
+  } catch (error) {
     if (fd !== null) {
       try {
         fs.closeSync(fd);
@@ -44,8 +56,9 @@ function writeJsonAtomic(target, data) {
         /* 忽略关闭失败 */
       }
     }
+    safeUnlink(tmp);
+    throw error;
   }
-  fs.renameSync(tmp, target);
 }
 
 /**
@@ -61,7 +74,12 @@ function readJsonFile(target, options) {
     if (error && error.code === 'ENOENT') {
       return { ok: false, error: 'missing', corrupt: false, existed: false };
     }
-    return { ok: false, error: String((error && error.message) || error), corrupt: false, existed: true };
+    return {
+      ok: false,
+      error: String((error && error.message) || error),
+      corrupt: false,
+      existed: true
+    };
   }
 
   try {
@@ -116,11 +134,14 @@ function createStore(options) {
     return { data: null, version: -1 };
   }
 
-  function loadOne(kind) {
+  function loadOneInternal(kind, collector) {
+    if (!Object.prototype.hasOwnProperty.call(paths, kind)) {
+      return null;
+    }
     const result = readJsonFile(paths[kind]);
     if (!result.ok) {
       if (result.corrupt) {
-        issues.push({
+        collector.push({
           kind,
           level: 'warn',
           message:
@@ -129,32 +150,53 @@ function createStore(options) {
             ' 并恢复默认值。'
         });
       } else if (result.existed) {
-        issues.push({ kind, level: 'error', message: '无法读取数据文件：' + result.error });
+        collector.push({ kind, level: 'error', message: '无法读取数据文件：' + result.error });
       }
       return null;
     }
     const unwrapped = unwrap(kind, result.data);
     if (unwrapped.version > SCHEMA_VERSION) {
-      issues.push({ kind, level: 'warn', message: '数据来自更新版本，已尽量兼容读取。' });
+      collector.push({ kind, level: 'warn', message: '数据来自更新版本，已尽量兼容读取。' });
     }
     return unwrapped.data;
   }
 
+  /** 读取单个数据文件，不触发其它文件 I/O */
+  function loadOne(kind) {
+    ensureDir();
+    const localIssues = [];
+    const data = loadOneInternal(kind, localIssues);
+    if (localIssues.length > 0) issues.push.apply(issues, localIssues);
+    return data;
+  }
+
   /**
    * 一次性载入全部数据。
+   * 每次调用只返回本次加载产生的 issues，避免多次 loadAll 重复叠加旧告警。
    * @returns {{tasks:any, settings:any, session:any, issues:Array}}
    */
   function loadAll() {
     ensureDir();
+    const batchIssues = [];
     const data = {
-      tasks: loadOne('tasks'),
-      settings: loadOne('settings'),
-      session: loadOne('session')
+      tasks: loadOneInternal('tasks', batchIssues),
+      settings: loadOneInternal('settings', batchIssues),
+      session: loadOneInternal('session', batchIssues)
     };
-    return { tasks: data.tasks, settings: data.settings, session: data.session, issues: issues.slice() };
+    issues.length = 0;
+    issues.push.apply(issues, batchIssues);
+    return {
+      tasks: data.tasks,
+      settings: data.settings,
+      session: data.session,
+      issues: batchIssues.slice()
+    };
   }
 
   function saveOne(kind, data) {
+    if (!Object.prototype.hasOwnProperty.call(paths, kind)) {
+      return { ok: false, error: 'unknown_kind' };
+    }
     try {
       ensureDir();
       writeJsonAtomic(paths[kind], envelope(kind, data));
@@ -196,6 +238,7 @@ function createStore(options) {
     dir,
     paths,
     SCHEMA_VERSION,
+    loadOne,
     loadAll,
     saveOne,
     saveAll,

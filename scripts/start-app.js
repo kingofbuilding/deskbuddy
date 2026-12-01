@@ -108,19 +108,24 @@ function main() {
       detached: false
     });
 
+    // 等待 1.5 秒确认标准模式未立即崩溃后再释放父进程，确保兼容回退能够真正触发
+    const aliveTimer = setTimeout(() => {
+      child.unref();
+    }, 1500);
+
     child.on('error', () => {
+      clearTimeout(aliveTimer);
       launchCompat();
     });
 
     child.on('exit', (code) => {
+      clearTimeout(aliveTimer);
       const elapsed = Date.now() - startedAt;
       if (looksLikeCrash(code, elapsed)) {
         launchCompat();
       }
       // 正常退出（用户点了退出）不再处理
     });
-
-    child.unref();
   }
 
   let compatTried = false;

@@ -79,7 +79,7 @@ function main() {
       'cd /d "' + ROOT + '"',
       command + ' > "' + outFile + '" 2> "' + errFile + '"'
     ].join('\r\n'),
-    'ascii'
+    'utf8'
   );
 
   const result = spawnSync(process.env.COMSPEC || 'cmd.exe', ['/c', batFile], {

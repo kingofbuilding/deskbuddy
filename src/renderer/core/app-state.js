@@ -132,6 +132,19 @@
     return next;
   }
 
+  const BLOCKING_BUBBLE_KINDS = ['focus_done', 'break', 'water', 'task_nudge', 'task_pick'];
+  const VISIT_BUBBLE_KINDS = ['water', 'task_nudge'];
+
+  function emitPetReturnOnce(effects) {
+    if (!effects.some((effect) => effect.type === 'pet-return')) {
+      effects.push({ type: 'pet-return' });
+    }
+  }
+
+  function isBlockingBubble(bubble) {
+    return Boolean(bubble && BLOCKING_BUBBLE_KINDS.indexOf(bubble.kind) >= 0);
+  }
+
   /** 从队列中取出一个提醒，变成气泡 */
   function pumpBubble(state, effects) {
     if (state.ui.bubble) return state;
@@ -150,7 +163,8 @@
       text: item.text || '',
       actions: item.actions || [],
       appName: item.appName || '',
-      guardEffect: '', performanceStarted: false,
+      guardEffect: '',
+      performanceStarted: false,
       autoDismissMs: util.isFiniteNumber(item.autoDismissMs) ? item.autoDismissMs : 0,
       shownAt: state.now
     });
@@ -163,12 +177,22 @@
         holder: next.ui.bubble.id
       }).pet;
       // 仅在提醒真正展示时演出一次，不改变提醒持有者或四个操作按钮。
-      if ((item.kind === 'focus_done' || item.kind === 'break') && next.settings.effectsEnabled && !next.settings.doNotDisturb) {
+      if (
+        (item.kind === 'focus_done' || item.kind === 'break') &&
+        next.settings.effectsEnabled &&
+        !next.settings.doNotDisturb
+      ) {
         effects.push({ type: 'reminder-effect', kind: item.kind, holder: next.ui.bubble.id });
       }
-      if (item.kind === 'water' || item.kind === 'task_nudge') {
-        if(item.kind==='task_nudge'&&next.settings.gameGuardEnabled&&next.settings.guardEffectsEnabled&&next.settings.effectsEnabled&&!next.settings.doNotDisturb){
-          next.ui.bubble.guardEffect=next.initiative.guardEffectCount%2?'crack':'slash';
+      if (VISIT_BUBBLE_KINDS.indexOf(item.kind) >= 0) {
+        if (
+          item.kind === 'task_nudge' &&
+          next.settings.gameGuardEnabled &&
+          next.settings.guardEffectsEnabled &&
+          next.settings.effectsEnabled &&
+          !next.settings.doNotDisturb
+        ) {
+          next.ui.bubble.guardEffect = next.initiative.guardEffectCount % 2 ? 'crack' : 'slash';
         }
         effects.push({ type: 'pet-visit', kind: item.kind, holder: next.ui.bubble.id });
       }
@@ -185,11 +209,15 @@
     if (!bubble) return state;
     const next = cloneState(state);
     next.ui.bubble = null;
-    if (['water', 'task_nudge'].includes(bubble.kind) && !list.some((effect) => effect.type === 'pet-return')) list.push({ type: 'pet-return' });
+    if (VISIT_BUBBLE_KINDS.indexOf(bubble.kind) >= 0) {
+      emitPetReturnOnce(list);
+    }
     // 释放队列中的 active，否则后续提醒永远取不出来
     next.queue = queueModule.resolve(next.queue, state.now).queue;
     if (next.pet.holder && bubble.id === next.pet.holder) {
-      if(next.pet.current===PET_STATES.EFFECT)list.push({type:'effect-end'});
+      if (next.pet.current === PET_STATES.EFFECT) {
+        list.push({ type: 'effect-end' });
+      }
       next.pet = petModule.release(next.pet, { now: state.now, holder: bubble.id }).pet;
     }
     return pumpBubble(next, list);
@@ -276,7 +304,6 @@
     const summary = tasksModule.summarize(next.tasks);
     if (next.ui.bubble && next.ui.bubble.kind === 'task_nudge') {
       next = clearBubble(next, effects);
-      effects.push({ type: 'pet-return' });
     }
     const seed = next.stats.totalCompleted;
     const holder = 'celebrate-' + state.now;
@@ -322,7 +349,7 @@
     let next = cloneState(state);
     next.tasks = result.tasks;
     if (!next.tasks.some((task) => !task.completed) && next.ui.bubble && next.ui.bubble.kind === 'task_nudge') {
-      next = clearBubble(next, effects); effects.push({ type: 'pet-return' });
+      next = clearBubble(next, effects);
     }
     if (next.ui.focusTaskId && !tasksModule.findTask(next.tasks, next.ui.focusTaskId)) {
       next.ui.focusTaskId = null;
@@ -362,29 +389,38 @@
       addEffects(effects, ['persist-timers']);
     }
 
-    if (companionChanged && mayReplaceBubble(state)) {
+    if (companionChanged) {
       next.ui.companionMode = wantsCompanion;
-      next = withBubble(
-        next,
-        makeBubble({
-          kind: 'info',
-          tone: 'companion',
-          title: wantsCompanion ? '陪伴模式' : '',
-          text: wantsCompanion ? '我在这儿，慢慢来。' : '',
-          autoDismissMs: wantsCompanion ? 2800 : 0,
-          shownAt: state.now
-        })
-      );
+      if (wantsCompanion && mayReplaceBubble(state)) {
+        next = withBubble(
+          next,
+          makeBubble({
+            kind: 'info',
+            tone: 'companion',
+            title: '陪伴模式',
+            text: '我在这儿，慢慢来。',
+            autoDismissMs: 2800,
+            shownAt: state.now
+          })
+        );
+      } else if (!wantsCompanion && next.ui.bubble && next.ui.bubble.tone === 'companion') {
+        next = clearBubble(next, effects);
+      }
     }
 
-    // 免打扰：清理自动提醒，优先于普通提醒（需求 6.2）
+    // 免打扰：清理自动提醒，优先于普通提醒
     const dndOn = merged.doNotDisturb && !state.settings.doNotDisturb;
-    if((dndOn||!merged.effectsEnabled||!merged.guardEffectsEnabled)&&state.pet.current===PET_STATES.EFFECT&&state.pet.reason==='guard_auto'){
-      next.pet=petModule.release(next.pet,{now:state.now,reason:'guard_cancel'}).pet;
-      effects.push({type:'effect-end'},{type:'pet-return'});
+    if (
+      (dndOn || !merged.effectsEnabled || !merged.guardEffectsEnabled) &&
+      state.pet.current === PET_STATES.EFFECT &&
+      state.pet.reason === 'guard_auto'
+    ) {
+      next.pet = petModule.release(next.pet, { now: state.now, reason: 'guard_cancel' }).pet;
+      effects.push({ type: 'effect-end' });
+      emitPetReturnOnce(effects);
     }
     if (dndOn) {
-      effects.push({ type: 'pet-return' });
+      emitPetReturnOnce(effects);
       // 未处理的提醒一并丢弃，避免开启后马上又弹出来
       next.queue = queueModule.clear(next.queue);
       if (next.ui.bubble) {
@@ -399,15 +435,13 @@
     }
 
     next = syncBasePet(next);
-    if ((!merged.gameGuardEnabled && next.ui.bubble && next.ui.bubble.kind === 'task_nudge') ||
-      (!merged.healthRemindersEnabled && next.ui.bubble && next.ui.bubble.kind === 'water')) {
+    if (
+      (!merged.gameGuardEnabled && next.ui.bubble && next.ui.bubble.kind === 'task_nudge') ||
+      (!merged.healthRemindersEnabled && next.ui.bubble && next.ui.bubble.kind === 'water')
+    ) {
       next = clearBubble(next, effects);
-      effects.push({ type: 'pet-return' });
     }
 
-    if (merged.doNotDisturb !== state.settings.doNotDisturb) {
-      addEffects(effects, ['persist-settings']);
-    }
     if (settingsChanged) addEffects(effects, ['persist-settings']);
     return { state: next, effects, ok: true, changed: true };
   }
@@ -637,10 +671,15 @@
     if (!bubble) return { state, effects, ok: false, error: 'no_bubble' };
     if (bubble.kind === 'water') {
       const next = clearBubble(state, effects);
-      next.initiative = Object.assign({}, next.initiative, action.actionId === 'drink'
-        ? { waterMs: 0, waterUntil: 0 }
-        : { waterUntil: state.now + state.settings.snoozeMinutes * 60000 });
-      effects.push({ type: 'pet-return' }, { type: 'persist-timers' });
+      next.initiative = Object.assign(
+        {},
+        next.initiative,
+        action.actionId === 'drink'
+          ? { waterMs: 0, waterUntil: 0 }
+          : { waterUntil: state.now + state.settings.snoozeMinutes * 60000 }
+      );
+      emitPetReturnOnce(effects);
+      addEffects(effects, ['persist-timers']);
       return { state: next, effects, ok: true };
     }
     if (bubble.kind === 'task_nudge') {
@@ -653,11 +692,22 @@
         return { state, effects, ok: true };
       }
       let next = clearBubble(state, effects);
-      next.initiative = Object.assign({}, next.initiative, { guardUntil: state.now + (action.actionId === 'finish_round' ? 5 : state.settings.guardCooldownMinutes) * 60000 });
-      effects.push({ type: 'pet-return' }, { type: 'persist-timers' });
+      next.initiative = Object.assign({}, next.initiative, {
+        guardUntil:
+          state.now +
+          (action.actionId === 'finish_round' ? 5 : state.settings.guardCooldownMinutes) * 60000
+      });
+      emitPetReturnOnce(effects);
+      addEffects(effects, ['persist-timers']);
       if (action.actionId === 'start_task') {
         const task = next.tasks.find((item) => !item.completed);
-        if (task) next = actFocusStart(next, { taskId: task.id, minutes: next.settings.focusDurationMinutes }, effects).state;
+        if (task) {
+          next = actFocusStart(
+            next,
+            { taskId: task.id, minutes: next.settings.focusDurationMinutes },
+            effects
+          ).state;
+        }
         effects.push({ type: 'open-tasks' });
       }
       return { state: next, effects, ok: true };
@@ -778,19 +828,39 @@
     return { state: next, effects, ok: true, holder };
   }
 
-  function actGuardPerform(state,action,effects) {
-    const bubble=state.ui.bubble;
-    if(!bubble||bubble.kind!=='task_nudge'||bubble.id!==action.holder||bubble.performanceStarted||!bubble.guardEffect||
-      !state.settings.gameGuardEnabled||!state.settings.guardEffectsEnabled||!state.settings.effectsEnabled||state.settings.doNotDisturb||!state.tasks.some(task=>!task.completed))return {state,effects,ok:false};
-    const next=cloneState(state);
-    next.ui.bubble=Object.assign({},bubble,{performanceStarted:true});
-    next.initiative=Object.assign({},next.initiative,{guardEffectCount:next.initiative.guardEffectCount+1});
-    next.pet=petModule.transition(next.pet,{to:PET_STATES.EFFECT,reason:'guard_auto',holder:bubble.id,now:state.now,force:true}).pet;
-    next.pet.effect=bubble.guardEffect;
-    effects.push({type:'effect',name:bubble.guardEffect,holder:bubble.id});
-    effects.push({type:'persist-timers'});
-    if(state.settings.soundEnabled)effects.push({type:'sound',cue:bubble.guardEffect});
-    return {state:next,effects,ok:true};
+  function actGuardPerform(state, action, effects) {
+    const bubble = state.ui.bubble;
+    if (
+      !bubble ||
+      bubble.kind !== 'task_nudge' ||
+      bubble.id !== action.holder ||
+      bubble.performanceStarted ||
+      !bubble.guardEffect ||
+      !state.settings.gameGuardEnabled ||
+      !state.settings.guardEffectsEnabled ||
+      !state.settings.effectsEnabled ||
+      state.settings.doNotDisturb ||
+      !state.tasks.some((task) => !task.completed)
+    ) {
+      return { state, effects, ok: false };
+    }
+    const next = cloneState(state);
+    next.ui.bubble = Object.assign({}, bubble, { performanceStarted: true });
+    next.initiative = Object.assign({}, next.initiative, {
+      guardEffectCount: next.initiative.guardEffectCount + 1
+    });
+    next.pet = petModule.transition(next.pet, {
+      to: PET_STATES.EFFECT,
+      reason: 'guard_auto',
+      holder: bubble.id,
+      now: state.now,
+      force: true
+    }).pet;
+    next.pet.effect = bubble.guardEffect;
+    effects.push({ type: 'effect', name: bubble.guardEffect, holder: bubble.id });
+    addEffects(effects, ['persist-timers']);
+    if (state.settings.soundEnabled) effects.push({ type: 'sound', cue: bubble.guardEffect });
+    return { state: next, effects, ok: true };
   }
 
   function actEffectEnd(state, action, effects) {
@@ -803,7 +873,15 @@
     let next = cloneState(state);
     next.pet = petModule.release(next.pet, { now: state.now, reason: 'effect_end' }).pet;
     next = syncBasePet(next);
-    if(next.ui.bubble&&next.ui.bubble.kind==='task_nudge')next.pet=petModule.transition(next.pet,{to:PET_STATES.REMINDER,reason:'task_nudge',holder:next.ui.bubble.id,now:state.now,force:true}).pet;
+    if (next.ui.bubble && next.ui.bubble.kind === 'task_nudge') {
+      next.pet = petModule.transition(next.pet, {
+        to: PET_STATES.REMINDER,
+        reason: 'task_nudge',
+        holder: next.ui.bubble.id,
+        now: state.now,
+        force: true
+      }).pet;
+    }
     effects.push({ type: 'effect-end' });
     return { state: next, effects, ok: true };
   }
@@ -889,7 +967,6 @@
     if (action.id && state.ui.bubble.id !== action.id) {
       return { state, effects, ok: false, error: 'stale' };
     }
-    effects.push({ type: 'pet-return' });
     return { state: clearBubble(state, effects), effects, ok: true };
   }
 
@@ -897,38 +974,82 @@
     const pending = state.tasks.filter((task) => !task.completed);
     const water = event.kind === 'water';
     const game = event.kind === 'task_nudge';
-    const text = water ? '已经认真忙了一阵啦。鱼鱼把水杯递过来，先喝两口水好不好？'
-      : game ? '清单里还有 ' + pending.length + ' 件事没做完' + (pending[0] ? '，先拿下「' + pending[0].title.slice(0, 24) + '」嘛。' : '，我们先回来做一小步吧。')
-      : '你连续用电脑比较久啦，起来伸个懒腰、看看远处，我帮你守着桌面。';
-    return enqueueReminder(state, {
-      kind: event.kind, auto: true, appName: event.appName || '',
-      autoDismissMs: water ? 20000 : game ? 25000 : 0,
-      title: water ? '喝水时间，鱼鱼来啦' : game ? '抓到一只还有任务的你' : '站起来活动一下嘛',
-      text, tone: water ? 'water' : game ? 'guard' : 'break', sound: 'soft',
-      actions: water ? [
-        { id: 'drink', label: '喝过啦', tone: 'primary' }, { id: 'later', label: '等会儿喝', tone: 'ghost' }
-      ] : game ? [
-        { id: 'start_task', label: '好，先做任务', tone: 'primary' },
-        { id: 'finish_round', label: '这局打完 · 5 分钟', tone: 'default' },
-        { id: 'minimize_app', label: '先收起娱乐窗口', tone: 'ghost' },
-        { id: 'close_app', label: '关闭娱乐窗口…', tone: 'ghost' }
-      ] : BREAK_REMINDER_ACTIONS
-    }, effects);
+    const text = water
+      ? '已经认真忙了一阵啦。鱼鱼把水杯递过来，先喝两口水好不好？'
+      : game
+        ? '清单里还有 ' +
+          pending.length +
+          ' 件事没做完' +
+          (pending[0]
+            ? '，先拿下「' + pending[0].title.slice(0, 24) + '」嘛。'
+            : '，我们先回来做一小步吧。')
+        : '你连续用电脑比较久啦，起来伸个懒腰、看看远处，我帮你守着桌面。';
+
+    return enqueueReminder(
+      state,
+      {
+        kind: event.kind,
+        auto: true,
+        appName: event.appName || '',
+        autoDismissMs: water ? 20000 : game ? 25000 : 0,
+        title: water ? '喝水时间，鱼鱼来啦' : game ? '抓到一只还有任务的你' : '站起来活动一下嘛',
+        text,
+        tone: water ? 'water' : game ? 'guard' : 'break',
+        sound: 'soft',
+        actions: water
+          ? [
+              { id: 'drink', label: '喝过啦', tone: 'primary' },
+              { id: 'later', label: '等会儿喝', tone: 'ghost' }
+            ]
+          : game
+            ? [
+                { id: 'start_task', label: '好，先做任务', tone: 'primary' },
+                { id: 'finish_round', label: '这局打完 · 5 分钟', tone: 'default' },
+                { id: 'minimize_app', label: '先收起娱乐窗口', tone: 'ghost' },
+                { id: 'close_app', label: '关闭娱乐窗口…', tone: 'ghost' }
+              ]
+            : BREAK_REMINDER_ACTIONS
+      },
+      effects
+    );
   }
 
   function actActivity(state, action, effects) {
     const now = Number.isFinite(action.now) ? action.now : state.now;
-    const plan = initiativeModule.advance(state.initiative, Object.assign({}, action, { now }), state.settings, {
-      pendingCount: state.tasks.filter((task) => !task.completed).length,
-      busy: Boolean(state.ui.bubble) || state.pet.current === 'effect' || queueModule.hasReady(state.queue, now)
-    });
+    const plan = initiativeModule.advance(
+      state.initiative,
+      Object.assign({}, action, { now }),
+      state.settings,
+      {
+        pendingCount: state.tasks.filter((task) => !task.completed).length,
+        busy:
+          Boolean(state.ui.bubble) ||
+          state.pet.current === 'effect' ||
+          queueModule.hasReady(state.queue, now)
+      }
+    );
     let next = cloneState(state);
     next.now = now;
     next.initiative = plan.next;
-    if(next.ui.bubble&&next.ui.bubble.kind==='task_nudge'&&(action.desktopActive===false||
-      (next.ui.bubble.appName&&typeof action.matchedApp==='string'&&action.matchedApp!==next.ui.bubble.appName)))next=clearBubble(next,effects);
+
+    if (
+      next.ui.bubble &&
+      next.ui.bubble.kind === 'task_nudge' &&
+      (action.desktopActive === false ||
+        (next.ui.bubble.appName &&
+          typeof action.matchedApp === 'string' &&
+          action.matchedApp !== next.ui.bubble.appName))
+    ) {
+      next = clearBubble(next, effects);
+    }
+
     if (plan.event) next = showInitiative(next, plan.event, effects);
-    if (plan.event || Math.floor(plan.next.waterMs / 60000) !== Math.floor((state.initiative.waterMs || 0) / 60000)) effects.push({ type: 'persist-timers' });
+    if (
+      plan.event ||
+      Math.floor(plan.next.waterMs / 60000) !== Math.floor((state.initiative.waterMs || 0) / 60000)
+    ) {
+      addEffects(effects, ['persist-timers']);
+    }
     return { state: next, effects, ok: true };
   }
 
@@ -966,12 +1087,17 @@
       next.stats = statsModule.recordFocusSession(next.stats, now, util.msToMinutes(totalMs));
       addEffects(effects, ['persist-timers', 'persist-stats']);
 
-      const busy = queueModule.isBusy(next.queue) || Boolean(next.ui.bubble);
+      // 只有阻塞性的主动提醒才拦截；普通信息/闲聊气泡不应吞掉专注结束提醒
+      const busy = queueModule.isBusy(next.queue) || isBlockingBubble(next.ui.bubble);
       const allowed = petModule.canShowAutoReminder({
         doNotDisturb: ctx.doNotDisturb,
         reminderBusy: busy,
         effectActive: next.pet.current === PET_STATES.EFFECT
-      });      if (allowed) {
+      });
+      if (allowed) {
+        if (next.ui.bubble && !isBlockingBubble(next.ui.bubble)) {
+          next = clearBubble(next, effects);
+        }
         next = enqueueReminder(
           next,
           {
@@ -1070,7 +1196,13 @@
     const issues = [];
     const settings = settingsModule.normalizeSettings(payload && payload.settings, issues);
     const tasks = tasksModule.normalizeTasks(payload && payload.tasks, issues);
-    const stats = statsModule.normalizeStats(payload && payload.stats, issues);
+    const rawStats =
+      payload && payload.stats !== undefined
+        ? payload.stats
+        : payload && payload.session && payload.session.stats !== undefined
+          ? payload.session.stats
+          : undefined;
+    const stats = statsModule.normalizeStats(rawStats, issues);
 
     // 计时状态可能包在 session 里（磁盘格式），也可能直接给 timers（测试/内存）
     const rawTimers =

@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node scripts/start-app.js",
     "dev": "node scripts/start-app.js --dev",
-    "test": "node --test --test-timeout=30000 test/core.test.js test/timers.test.js test/pet-state.test.js test/app-state.test.js test/initiative.test.js test/renderer.test.js test/overlay.test.js",
+    "test": "node --test --test-timeout=30000 test/core.test.js test/timers.test.js test/pet-state.test.js test/app-state.test.js test/initiative.test.js test/regression.test.js test/renderer.test.js test/overlay.test.js",
     "smoke": "node scripts/run-electron.js . --smoke",
     "verify": "node scripts/verify-all.js",
     "test:e2e": "node scripts/verify-all.js --e2e-only",

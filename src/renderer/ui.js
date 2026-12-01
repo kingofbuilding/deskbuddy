@@ -67,11 +67,18 @@
       toastHost: doc.getElementById('toast-host')
     };
 
-    let menuTimer=null,leaveTimer=null,lastPopupVisible=null;
+    let menuTimer = null;
+    let leaveTimer = null;
+    let lastPopupVisible = null;
+
     function syncPopupVisibility() {
-      const visible=el.quickMenu.classList.contains('visible')||el.bubble.classList.contains('visible');
-      const api=global.deskbuddy;
-      if(visible!==lastPopupVisible&&api&&api.window&&api.window.setPopupVisible){lastPopupVisible=visible;api.window.setPopupVisible(visible);}
+      const visible =
+        el.quickMenu.classList.contains('visible') || el.bubble.classList.contains('visible');
+      const api = global.deskbuddy;
+      if (visible !== lastPopupVisible && api && api.window && api.window.setPopupVisible) {
+        lastPopupVisible = visible;
+        api.window.setPopupVisible(visible);
+      }
     }
     const prev = {
       sprite: null,
@@ -191,21 +198,34 @@
       el.dndSwitch.dataset.on = state.settings.doNotDisturb ? 'true' : 'false';
     }
 
+    function clearMenuTimers() {
+      if (menuTimer) global.clearTimeout(menuTimer);
+      if (leaveTimer) global.clearTimeout(leaveTimer);
+      menuTimer = null;
+      leaveTimer = null;
+    }
+
     function showMenu(visible) {
-      if(menuTimer)global.clearTimeout(menuTimer);
-      if(leaveTimer)global.clearTimeout(leaveTimer);
-      menuTimer=leaveTimer=null;
+      clearMenuTimers();
       el.quickMenu.classList.toggle('visible', Boolean(visible));
-      if(visible)menuTimer=global.setTimeout(()=>showMenu(false),10000);
+      if (visible) {
+        menuTimer = global.setTimeout(() => showMenu(false), 10000);
+      }
       syncPopupVisibility();
     }
 
-    function trackMenuPointer(x,y) {
-      if(!isMenuOpen())return;
-      const menu=el.quickMenu.getBoundingClientRect(),pet=el.pet.getBoundingClientRect();
-      const inside=r=>x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;
-      if(inside(menu)||inside(pet)){if(leaveTimer)global.clearTimeout(leaveTimer);leaveTimer=null;}
-      else if(!leaveTimer)leaveTimer=global.setTimeout(()=>showMenu(false),450);
+    function trackMenuPointer(x, y) {
+      if (!isMenuOpen()) return;
+      const menu = el.quickMenu.getBoundingClientRect();
+      const pet = el.pet.getBoundingClientRect();
+      const inside = (rect) =>
+        x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+      if (inside(menu) || inside(pet)) {
+        if (leaveTimer) global.clearTimeout(leaveTimer);
+        leaveTimer = null;
+      } else if (!leaveTimer) {
+        leaveTimer = global.setTimeout(() => showMenu(false), 450);
+      }
     }
 
     function isMenuOpen() {
@@ -266,6 +286,7 @@
       isMenuOpen,
       trackMenuPointer,
       toast,
+      dispose: clearMenuTimers,
       NEXT_DURATIONS,
       spriteFor
     };

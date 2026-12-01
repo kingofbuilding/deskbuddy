@@ -3,7 +3,7 @@
 /**
  * Preload：渲染进程唯一能接触到的桌面能力。
  *
- * 安全约束（需求 4.4）：
+ * 安全约束：
  *  - 只暴露这里显式列出的函数，不暴露 ipcRenderer 本体。
  *  - 不提供任意文件路径读写、不提供 shell 执行、不提供 exec/spawn。
  *  - 所有参数在主进程再次校验，渲染进程拿到的返回值都是纯数据。
@@ -16,7 +16,13 @@ function invoke(channel, payload) {
 }
 
 /** 主进程推送到渲染进程时允许的通道白名单 */
-const ALLOWED_MESSAGE_CHANNELS = ['pet:state', 'pet:bubble', 'pet:pointer', 'app:action', 'app:snapshot'];
+const ALLOWED_MESSAGE_CHANNELS = [
+  'pet:state',
+  'pet:bubble',
+  'pet:pointer',
+  'app:action',
+  'app:snapshot'
+];
 
 const api = {
   /** 运行环境信息（只读，用于界面显示与诊断） */
@@ -43,12 +49,12 @@ const api = {
     hidePet: () => invoke('window:hide-pet'),
     showPet: () => invoke('window:show-pet'),
     quit: () => invoke('app:quit'),
-    setBadge: (text) => invoke('window:set-badge', text)
-    , visit: (kind,holder) => invoke('window:pet-visit', {kind,holder:holder||''})
-    , returnHome: () => invoke('window:pet-return')
-    , recover: () => invoke('window:recover-pet')
-    , setInteractive: (on) => ipcRenderer.send('window:pet-interactive', Boolean(on))
-    , setPopupVisible: (on) => ipcRenderer.send('window:pet-popup', Boolean(on))
+    setBadge: (text) => invoke('window:set-badge', text),
+    visit: (kind, holder) => invoke('window:pet-visit', { kind, holder: holder || '' }),
+    returnHome: () => invoke('window:pet-return'),
+    recover: () => invoke('window:recover-pet'),
+    setInteractive: (on) => ipcRenderer.send('window:pet-interactive', Boolean(on)),
+    setPopupVisible: (on) => ipcRenderer.send('window:pet-popup', Boolean(on))
   },
 
   /** 数据目录（仅打开固定目录，不接受任意路径） */
@@ -59,14 +65,16 @@ const api = {
   dispatch: (action) => invoke('app:dispatch', action),
   broadcastState: (snapshot) => invoke('app:broadcast-state', snapshot),
 
-  /** 收窄快照，只保留界面需要的字段，避免内部结构跨进程传递 */
+  /** 收窄快照，只保留界面与主进程协调需要的字段（含 initiative） */
   toSnapshot: (state) => {
     if (!state || typeof state !== 'object') return null;
     return {
+      at: Date.now(),
       tasks: Array.isArray(state.tasks) ? state.tasks : [],
       stats: state.stats || null,
       settings: state.settings || null,
       timers: state.timers || null,
+      initiative: state.initiative || null,
       pet: state.pet || null,
       ui: state.ui || null
     };

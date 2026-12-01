@@ -17,8 +17,12 @@ public static class DeskBuddyWindows {
 
 while ($null -ne ($requestLine = [Console]::ReadLine())) {
   $request = $null
+  $requestId = $null
   try {
     $request = $requestLine | ConvertFrom-Json
+    if ($null -ne $request -and $null -ne $request.id) {
+      $requestId = $request.id
+    }
     $window = if ($request.command -eq 'sample') { [DeskBuddyWindows]::GetForegroundWindow() } else { [IntPtr]([long]$request.handle) }
     if ($window -eq [IntPtr]::Zero -or -not [DeskBuddyWindows]::IsWindow($window)) { throw 'window_missing' }
     [uint32]$targetProcessId = 0
@@ -40,9 +44,9 @@ while ($null -ne ($requestLine = [Console]::ReadLine())) {
       }
       $result = @{ ok=[bool]$success }
     }
-    $result.id = $request.id
+    $result.id = $requestId
     [Console]::WriteLine(($result | ConvertTo-Json -Compress))
   } catch {
-    [Console]::WriteLine((@{ id=$request.id; ok=$false; error=$_.Exception.Message } | ConvertTo-Json -Compress))
+    [Console]::WriteLine((@{ id=$requestId; ok=$false; error=$_.Exception.Message } | ConvertTo-Json -Compress))
   }
 }

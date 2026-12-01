@@ -691,3 +691,84 @@ test('主动递水走受限来访接口，设置面板能开启督促和保存�
   assert.equal(sent[0].patch.gameGuardEnabled,true);
   assert.equal(sent[1].patch.entertainmentApps,'cs2.exe');
 });
+
+test('回归：免打扰快捷菜单 Toast 文案方向正确', async () => {
+  const env = await createEnv();
+  await waitReady(env);
+  const doc = env.window.document;
+  const toggleBtn = doc.querySelector('button[data-action="toggle-dnd"]');
+
+  toggleBtn.click();
+  await wait(30);
+  let toasts = Array.from(doc.querySelectorAll('.toast')).map((n) => n.textContent);
+  assert.ok(toasts.some((t) => /免打扰已开启/.test(t)), '开启免打扰应弹出开启提示，实际: ' + toasts.join(', '));
+
+  toggleBtn.click();
+  await wait(30);
+  toasts = Array.from(doc.querySelectorAll('.toast')).map((n) => n.textContent);
+  assert.ok(toasts.some((t) => /免打扰已关闭/.test(t)), '关闭免打扰应弹出关闭提示，实际: ' + toasts.join(', '));
+});
+
+test('回归：完成任务后 stats 随 session 落盘，静音启动后再开启音效恢复发声', async () => {
+  const bridge = createBridge({
+    loadState: async () => ({
+      ok: true,
+      tasks: [],
+      settings: { soundEnabled: false },
+      session: null,
+      issues: []
+    })
+  });
+  const env = await createEnv({ bridge });
+  await waitReady(env);
+
+  env.window.__deskbuddyDispatch({ type: 'settings/update', patch: { soundEnabled: true } });
+  env.window.__deskbuddyDispatch({ type: 'tasks/add', title: '统计落盘测试' });
+  let captured = null;
+  bridge.broadcastState = async (snap) => {
+    captured = snap;
+    return { ok: true };
+  };
+  env.window.__deskbuddyDispatch({ type: 'tick', now: Date.now() });
+  await wait(100);
+
+  const taskId = captured.tasks[0].id;
+  env.window.__deskbuddyDispatch({ type: 'tasks/toggle', id: taskId });
+  await wait(400);
+
+  const sessionSaves = bridge.calls.saves.filter((item) => item.kind === 'session');
+  assert.ok(sessionSaves.length > 0, '应保存 session');
+  assert.equal(sessionSaves[sessionSaves.length - 1].session.stats.totalCompleted, 1, 'session 中应包含 stats');
+  assert.ok(env.audioCalls.includes('note'), '重新开启音效后应能真正播放音符');
+});
+
+test('回归：专注面板多次刷新不重建时长选择按钮 DOM', async () => {
+  const env = await createEnv({ panel: 'focus' });
+  await waitReady(env);
+  const doc = env.window.document;
+
+  const snap = {
+    tasks: [],
+    stats: { days: {} },
+    settings: { focusDurationMinutes: 25 },
+    timers: env.window.DeskBuddy.timers.createInitialState(),
+    pet: { current: 'idle' },
+    ui: {}
+  };
+  env.bridge.emit({ channel: 'app:snapshot', payload: snap });
+  await wait(50);
+
+  const firstChip = doc.querySelector('#duration-row .chip');
+  assert.ok(firstChip, '应渲染时长按钮');
+
+  // 模拟再次快照与定时刷新
+  env.bridge.emit({
+    channel: 'app:snapshot',
+    payload: Object.assign({}, snap, { settings: { focusDurationMinutes: 45 } })
+  });
+  await wait(600);
+
+  const afterChip = doc.querySelector('#duration-row .chip');
+  assert.equal(afterChip, firstChip, '刷新时应复用原按钮 DOM 节点而非清空重建');
+  assert.equal(doc.querySelector('#duration-row .chip.selected').dataset.duration, '45');
+});

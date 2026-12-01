@@ -79,7 +79,8 @@ function main() {
         'test/timers.test.js',
         'test/pet-state.test.js',
         'test/app-state.test.js',
-        'test/initiative.test.js'
+        'test/initiative.test.js',
+        'test/regression.test.js'
       ])
     );
 
@@ -109,9 +110,10 @@ function main() {
   const allOk = steps.every((s) => s.ok);
   const finishedAt = new Date();
 
+  const pkg = readJson(path.join(ROOT, 'package.json')) || {};
   const report = {
     project: 'DeskBuddy',
-    version: '1.0.0',
+    version: pkg.version || '1.3.0',
     startedAt: startedAt.toISOString(),
     finishedAt: finishedAt.toISOString(),
     durationSeconds: Math.round((finishedAt - startedAt) / 1000),

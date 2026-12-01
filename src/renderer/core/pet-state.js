@@ -22,7 +22,7 @@
     EFFECT: 'effect'
   };
 
-  // 数值越小越优先。需求 6.2 的排序在这里落地。
+  // 数值越大越优先：特效 > 提醒 > 庆祝 > 免打扰 > 专注 > 陪伴 > 待机。
   const PRIORITY = {
     effect: 100,
     reminder: 80,

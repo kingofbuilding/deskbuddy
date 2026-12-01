@@ -82,32 +82,58 @@
     let state = core.appState.createInitialState({ now: Date.now() });
     let appInfo = null;
     let tickTimer = null;
-    let chatterTimer = null;
     let disposeMessage = null;
     let booted = false;
     let dragging = false;
     let pendingSave = { tasks: false, settings: false, session: false };
     let saveTimer = null;
-    let lastSessionSave = 0;
     let lastChatterCheck = 0;
-    const life = core.petLife ? core.petLife.create({
-      pet: ui.el.pet, frame: doc.getElementById('pet-life-frame'),
-      getContext: () => ({ settings: state.settings, petState: state.pet.current, bubble: state.ui.bubble, dragging, menuOpen: ui.isMenuOpen(),
-        initiative:state.initiative,focusRunning:state.timers.focus.status==='running',pendingCount:state.tasks.filter(t=>!t.completed).length }),
-      onWander: () => { if (api.window.visit) api.window.visit('wander').catch(() => {}); }
-    }) : null;
-    const performance = core.petPerformance ? core.petPerformance.create({ pet: ui.el.pet, onAnchor: (frame) => {
-      if (api.actorAnchor) api.actorAnchor(frame);
-    } }) : null;
-    const input = core.petInput && api.window.setInteractive ? core.petInput.create({
-      document: doc, pet: ui.el.pet, stage: ui.el.petView, setInteractive: api.window.setInteractive
-    }) : null;
+
+    const life = core.petLife
+      ? core.petLife.create({
+          pet: ui.el.pet,
+          frame: doc.getElementById('pet-life-frame'),
+          getContext: () => ({
+            settings: state.settings,
+            petState: state.pet.current,
+            bubble: state.ui.bubble,
+            dragging,
+            menuOpen: ui.isMenuOpen(),
+            initiative: state.initiative,
+            focusRunning: state.timers.focus.status === 'running',
+            pendingCount: state.tasks.filter((t) => !t.completed).length
+          }),
+          onWander: () => {
+            if (api.window.visit) api.window.visit('wander').catch(() => {});
+          }
+        })
+      : null;
+
+    const performance = core.petPerformance
+      ? core.petPerformance.create({
+          pet: ui.el.pet,
+          onAnchor: (frame) => {
+            if (api.actorAnchor) api.actorAnchor(frame);
+          }
+        })
+      : null;
+
+    const input =
+      core.petInput && api.window.setInteractive
+        ? core.petInput.create({
+            document: doc,
+            pet: ui.el.pet,
+            stage: ui.el.petView,
+            setInteractive: api.window.setInteractive
+          })
+        : null;
 
     /* ---------------- 落盘 ---------------- */
 
     function sessionPayload() {
       return {
         timers: core.timers.serialize(state.timers),
+        stats: state.stats,
         initiative: {
           waterMs: state.initiative.waterMs,
           waterUntil: state.initiative.waterUntil,
@@ -274,7 +300,8 @@
 
     /* ---------------- 状态分发 ---------------- */
 
-    function afterStateChange(previous, result) {
+    function afterStateChange() {
+      audio.setEnabled(state.settings.soundEnabled !== false);
       ui.renderPetWindow(state);
       if (life) life.sync();
       broadcast();
@@ -353,9 +380,17 @@
         global.clearInterval(tickTimer);
         tickTimer = null;
       }
-      if (chatterTimer) {
-        global.clearTimeout(chatterTimer);
-        chatterTimer = null;
+      if (saveTimer) {
+        global.clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      if (broadcastTimer) {
+        global.clearTimeout(broadcastTimer);
+        broadcastTimer = null;
+      }
+      if (bubbleDismissTimer) {
+        global.clearTimeout(bubbleDismissTimer);
+        bubbleDismissTimer = null;
       }
     }
 
@@ -417,14 +452,16 @@
         case 'effect-reminder':
           dispatch({ type: 'effect/play', name: 'reminder', manual: true });
           break;
-        case 'toggle-dnd':
-          dispatch({ type: 'settings/update', patch: { doNotDisturb: !state.settings.doNotDisturb } });
-          if (!state.settings.doNotDisturb) {
+        case 'toggle-dnd': {
+          const nextDnd = !state.settings.doNotDisturb;
+          dispatch({ type: 'settings/update', patch: { doNotDisturb: nextDnd } });
+          if (nextDnd) {
             ui.toast('免打扰已开启，普通提醒与音效暂停', 'ok');
           } else {
             ui.toast('免打扰已关闭', 'ok');
           }
           break;
+        }
         case 'hide-pet':
           api.window.hidePet();
           break;
@@ -586,6 +623,7 @@
 
       global.addEventListener('beforeunload', () => {
         stopTicking();
+        if (ui.dispose) ui.dispose();
         effects.dispose();
         if (performance) performance.dispose();
         if (input) input.dispose();
@@ -635,6 +673,9 @@
       }
 
       audio.setEnabled(state.settings.soundEnabled !== false);
+      if (state.settings.petScale !== 1 && api.window.setScale) {
+        api.window.setScale(state.settings.petScale).catch(() => {});
+      }
       ui.renderPetWindow(state);
       scheduleBubbleDismiss();
 
@@ -709,7 +750,6 @@
     let appInfo = null;
     let state = null;
     let panelTimer = null;
-    let lastPetPosition = null;
     let runTimer = null;
 
     function dispatch(action) {
@@ -869,9 +909,7 @@
       });
       panels.el.focusSecondary.addEventListener('click', () => {
         if (!state) return;
-        if (state.timers.focus.status === 'running') {
-          dispatch({ type: 'focus/pause' });
-        } else if (state.timers.focus.status === 'paused') {
+        if (state.timers.focus.status === 'running' || state.timers.focus.status === 'paused') {
           dispatch({ type: 'focus/stop' });
         }
       });

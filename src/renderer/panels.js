@@ -22,7 +22,6 @@
   function createPanels(options) {
     const opts = options || {};
     const doc = opts.document || global.document;
-    const dispatch = opts.dispatch;
 
     const el = {
       view: doc.getElementById('panel-view'),
@@ -245,15 +244,21 @@
 
     function renderDurationChips(container, current, actionName) {
       if (!container) return;
-      container.textContent = '';
-      for (const minutes of DURATIONS) {
-        const chip = doc.createElement('button');
-        chip.type = 'button';
-        chip.className = 'chip' + (minutes === current ? ' selected' : '');
-        chip.textContent = minutes + ' 分';
-        chip.dataset.duration = String(minutes);
-        chip.dataset.durationAction = actionName;
-        container.appendChild(chip);
+      if (container.childElementCount !== DURATIONS.length) {
+        container.textContent = '';
+        for (const minutes of DURATIONS) {
+          const chip = doc.createElement('button');
+          chip.type = 'button';
+          chip.className = 'chip';
+          chip.textContent = minutes + ' 分';
+          chip.dataset.duration = String(minutes);
+          chip.dataset.durationAction = actionName;
+          container.appendChild(chip);
+        }
+      }
+      for (const chip of container.children) {
+        const selected = Number(chip.dataset.duration) === current;
+        chip.classList.toggle('selected', selected);
       }
     }
 
