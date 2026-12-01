@@ -176,7 +176,7 @@ function createPetWindow(options) {
     alwaysOnTop: opts.alwaysOnTop !== false,
     focusable: true,
     show: false,
-    title: 'DeskBuddy',
+    title: '别摸鱼 · NoSlacking',
     icon: path.join(RENDERER_DIR, 'assets', 'tray.ico'),
     webPreferences: baseWebPreferences()
   });
@@ -257,7 +257,7 @@ function createTaskbarWindow() {
     maximizable: false,
     minimizable: true,
     skipTaskbar: false,
-    title: '鱼鱼桌宠',
+    title: '别摸鱼 · 鱼鱼桌宠',
     icon: path.join(RENDERER_DIR, 'assets', 'tray.ico'),
     webPreferences: baseWebPreferences()
   });

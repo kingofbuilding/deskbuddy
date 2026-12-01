@@ -156,6 +156,30 @@
     return { ok: true, tasks: next };
   }
 
+  function editTask(tasks, taskId, rawTitle) {
+    const list = Array.isArray(tasks) ? tasks : [];
+    const target = list.find((task) => task.id === taskId);
+    if (!target) return { ok: false, reason: 'not_found', tasks: list, task: null };
+    const others = list.filter((task) => task.id !== taskId);
+    const refined = validateTitle(rawTitle, others);
+    if (!refined.ok) return { ok: false, reason: refined.reason, tasks: list, task: null };
+    let updated = null;
+    const next = list.map((task) => {
+      if (task.id !== taskId) return task;
+      updated = Object.assign({}, task, { title: refined.title });
+      return updated;
+    });
+    return { ok: true, task: updated, tasks: next };
+  }
+
+  function clearCompleted(tasks) {
+    const list = Array.isArray(tasks) ? tasks : [];
+    const next = list.filter((task) => !task.completed);
+    const removed = list.length - next.length;
+    if (removed === 0) return { ok: false, removed: 0, tasks: list };
+    return { ok: true, removed, tasks: next };
+  }
+
   function findTask(tasks, taskId) {
     const list = Array.isArray(tasks) ? tasks : [];
     return list.find((task) => task.id === taskId) || null;
@@ -209,6 +233,8 @@
     createTask,
     addTask,
     toggleTask,
+    editTask,
+    clearCompleted,
     removeTask,
     findTask,
     summarize,

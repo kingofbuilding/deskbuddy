@@ -772,3 +772,128 @@ test('回归：专注面板多次刷新不重建时长选择按钮 DOM', async (
   assert.equal(afterChip, firstChip, '刷新时应复用原按钮 DOM 节点而非清空重建');
   assert.equal(doc.querySelector('#duration-row .chip.selected').dataset.duration, '45');
 });
+
+test('新特性：任务面板支持截止时间、一键单条专注与清空已完成', async () => {
+  const env = await createEnv({ panel: 'tasks' });
+  await waitReady(env);
+  const { window, bridge } = env;
+  const doc = window.document;
+
+  const dispatched = [];
+  bridge.dispatch = async (action) => {
+    dispatched.push(action);
+    return { ok: true };
+  };
+
+  doc.querySelector('button[data-due-preset="1h"]').click();
+  doc.getElementById('task-input').value = '一小时内搞定需求';
+  doc.getElementById('task-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await wait(30);
+
+  assert.equal(dispatched[0].type, 'tasks/add');
+  assert.ok(dispatched[0].dueAt > Date.now() + 30 * 60 * 1000, '应附带 1 小时后的截止时间');
+
+  env.bridge.emit({
+    channel: 'app:snapshot',
+    payload: {
+      tasks: [
+        { id: 'p1', title: '待办一', completed: false, createdAt: Date.now(), dueAt: null },
+        { id: 'd1', title: '已完成一', completed: true, createdAt: Date.now(), dueAt: null }
+      ],
+      stats: { days: {} },
+      settings: { focusDurationMinutes: 25 },
+      timers: window.DeskBuddy.timers.createInitialState(),
+      pet: { current: 'idle' },
+      ui: {}
+    }
+  });
+  await wait(60);
+
+  doc.querySelector('button[data-task-focus="p1"]').click();
+  await wait(30);
+  assert.equal(dispatched[1].type, 'focus/start');
+  assert.equal(dispatched[1].taskId, 'p1');
+  assert.ok(bridge.calls.panels.includes('focus'));
+
+  doc.getElementById('clear-done-tasks').click();
+  await wait(30);
+  assert.equal(dispatched[2].type, 'tasks/clear-completed');
+});
+
+test('新特性：专注面板渲染近 7 天趋势图并支持切换关联任务', async () => {
+  const env = await createEnv({ panel: 'focus' });
+  await waitReady(env);
+  const { window, bridge } = env;
+  const doc = window.document;
+
+  const dispatched = [];
+  bridge.dispatch = async (action) => {
+    dispatched.push(action);
+    return { ok: true };
+  };
+
+  env.bridge.emit({
+    channel: 'app:snapshot',
+    payload: {
+      tasks: [{ id: 't-bind', title: '专项任务', completed: false, createdAt: Date.now(), dueAt: null }],
+      stats: { days: {} },
+      settings: { focusDurationMinutes: 25 },
+      timers: window.DeskBuddy.timers.createInitialState(),
+      pet: { current: 'idle' },
+      ui: {}
+    }
+  });
+  await wait(60);
+
+  assert.equal(doc.querySelectorAll('#weekly-chart .weekly-col').length, 7, '应渲染 7 天趋势柱');
+  const select = doc.getElementById('focus-task-select');
+  select.value = 't-bind';
+  select.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await wait(30);
+  assert.equal(dispatched[0].type, 'focus/bind-task');
+  assert.equal(dispatched[0].taskId, 't-bind');
+});
+
+test('新特性：设置面板支持扫描运行中应用并一键加入娱乐名单', async () => {
+  const bridge = createBridge({
+    listRunningApps: async () => ({ ok: true, apps: ['steam.exe', 'bilibili.exe'] })
+  });
+  const env = await createEnv({ panel: 'settings', bridge });
+  await waitReady(env);
+  const { window } = env;
+  const doc = window.document;
+
+  const dispatched = [];
+  bridge.dispatch = async (action) => {
+    dispatched.push(action);
+    return { ok: true };
+  };
+
+  doc.getElementById('scan-running-apps').click();
+  await wait(40);
+  const chips = doc.querySelectorAll('#running-apps-list .running-app-chip');
+  assert.equal(chips.length, 2, '应展示扫描到的运行应用');
+
+  chips[0].click();
+  await wait(30);
+  assert.equal(dispatched[0].type, 'settings/update');
+  assert.match(dispatched[0].patch.entertainmentApps, /steam\.exe/);
+});
+
+test('新特性：拖放文本到桌宠自动创建今日待办任务', async () => {
+  const env = await createEnv();
+  await waitReady(env);
+  const { window } = env;
+  const pet = window.document.getElementById('pet');
+
+  const dropEvent = new window.Event('drop', { bubbles: true, cancelable: true });
+  dropEvent.dataTransfer = {
+    files: [],
+    getData: () => '拖放进来的紧急任务'
+  };
+  pet.dispatchEvent(dropEvent);
+  await wait(50);
+
+  assert.equal(window.__deskbuddySnapshot().tasks, 1);
+  assert.match(window.document.getElementById('bubble-text').textContent, /拖放进来的紧急任务/);
+});

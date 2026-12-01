@@ -84,6 +84,7 @@ const api = {
   fullscreenFx: (name, holder, kind, frame) => invoke('app:fullscreen-fx', { name, holder, kind, frame }),
   actorAnchor: (frame) => ipcRenderer.send('app:actor-anchor', frame),
   entertainmentAction: (command) => invoke('activity:window-action', command),
+  listRunningApps: () => invoke('activity:list-apps'),
 
   /** 监听主进程推送 */
   onMainMessage: (handler) => {

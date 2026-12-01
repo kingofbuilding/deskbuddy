@@ -66,7 +66,9 @@
         focusTaskId: timers.focus ? timers.focus.taskId : null,
         lastChatterAt: 0,
         lastChatterLine: '',
-        recovered: false
+        recovered: false,
+        pokeCount: 0,
+        lastPokeAt: 0
       }
     };
   }
@@ -356,6 +358,99 @@
     }
     addEffects(effects, ['persist-tasks']);
     return { state: next, effects, ok: true };
+  }
+
+  function actTaskEdit(state, action, effects) {
+    const result = tasksModule.editTask(state.tasks, action.id, action.title);
+    if (!result.ok) return { state, effects, ok: false, error: result.reason };
+    const next = cloneState(state);
+    next.tasks = result.tasks;
+    addEffects(effects, ['persist-tasks']);
+    return { state: next, effects, ok: true, task: result.task };
+  }
+
+  function actTaskClearCompleted(state, _action, effects) {
+    const result = tasksModule.clearCompleted(state.tasks);
+    if (!result.ok) return { state, effects, ok: false, error: 'nothing_to_clear' };
+    const next = cloneState(state);
+    next.tasks = result.tasks;
+    if (next.ui.focusTaskId && !tasksModule.findTask(next.tasks, next.ui.focusTaskId)) {
+      next.ui.focusTaskId = null;
+    }
+    addEffects(effects, ['persist-tasks']);
+    return { state: next, effects, ok: true, removed: result.removed };
+  }
+
+  function actFocusBindTask(state, action, effects) {
+    const taskId =
+      typeof action.taskId === 'string' && tasksModule.findTask(state.tasks, action.taskId)
+        ? action.taskId
+        : null;
+    const next = cloneState(state);
+    next.ui.focusTaskId = taskId;
+    if (next.timers.focus.status !== 'idle') {
+      next.timers = util.deepClone(next.timers);
+      next.timers.focus.taskId = taskId;
+      addEffects(effects, ['persist-timers']);
+    }
+    return { state: next, effects, ok: true, taskId };
+  }
+
+  function actPetPoke(state, action, effects) {
+    if (state.settings.doNotDisturb || petModule.isExclusive(state.pet.current)) {
+      return { state, effects, ok: false, error: 'busy' };
+    }
+    const now = util.isFiniteNumber(action.now) ? action.now : state.now;
+    const rapid = now - (state.ui.lastPokeAt || 0) <= 3500;
+    const count = rapid ? (state.ui.pokeCount || 0) + 1 : 1;
+
+    let next = cloneState(state);
+    next.now = now;
+    next.ui.pokeCount = count;
+    next.ui.lastPokeAt = now;
+
+    if (count >= 6) {
+      next.ui.pokeCount = 0;
+      if (mayReplaceBubble(next)) {
+        next = withBubble(
+          next,
+          makeBubble({
+            kind: 'chatter',
+            tone: 'warn',
+            title: '别戳啦！',
+            text: copyModule.pick('pokeAngry', Math.floor(now / 1000)),
+            autoDismissMs: 3800,
+            shownAt: now
+          })
+        );
+      }
+      if (state.settings.effectsEnabled) {
+        return actEffectPlay(next, { name: 'slash', manual: false }, effects);
+      }
+      if (state.settings.soundEnabled) effects.push({ type: 'sound', cue: 'soft' });
+      return { state: next, effects, ok: true, level: 'angry' };
+    }
+
+    if (count === 3) {
+      effects.push({ type: 'pet-wave' });
+      if (state.settings.soundEnabled) effects.push({ type: 'sound', cue: 'pop' });
+      if (mayReplaceBubble(next)) {
+        next = withBubble(
+          next,
+          makeBubble({
+            kind: 'chatter',
+            tone: 'companion',
+            title: '摸摸鱼鱼',
+            text: copyModule.pick('pokeSoft', Math.floor(now / 1000)),
+            autoDismissMs: 3200,
+            shownAt: now
+          })
+        );
+      }
+      return { state: next, effects, ok: true, level: 'soft' };
+    }
+
+    return { state: next, effects, ok: true, level: 'tap' };
   }
 
   /* ------------------------------------------------------------------ *
@@ -1157,6 +1252,8 @@
   const HANDLERS = {
     'tasks/add': actTaskAdd,
     'tasks/toggle': actTaskToggle,
+    'tasks/edit': actTaskEdit,
+    'tasks/clear-completed': actTaskClearCompleted,
     'tasks/remove': actTaskRemove,
     'settings/update': actSettingsUpdate,
     'focus/start': actFocusStart,
@@ -1164,6 +1261,7 @@
     'focus/resume': actFocusResume,
     'focus/stop': actFocusStop,
     'focus/extend': actFocusExtend,
+    'focus/bind-task': actFocusBindTask,
     'break/confirm': actBreakConfirm,
     'break/snooze': actBreakSnooze,
     'break/suppress': actBreakSuppress,
@@ -1178,6 +1276,7 @@
     'activity/sample': actActivity,
     'initiative/demo': actInitiativeDemo,
     'guard/perform': actGuardPerform,
+    'pet/poke': actPetPoke,
     'pet/wave': (state, action, effects) => { effects.push({ type: 'pet-wave' }); return { state, effects, ok: true }; }
   };
 

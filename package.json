@@ -1,8 +1,9 @@
 {
-  "name": "deskbuddy",
-  "version": "1.3.0",
+  "name": "noslacking",
+  "productName": "NoSlacking",
+  "version": "1.4.0",
   "private": true,
-  "description": "DeskBuddy · 鲸鱼娘桌面宠物、真实裂屏与四十米砍刀",
+  "description": "别摸鱼 · NoSlacking — 平时软萌陪你专注、摸鱼就掏四十米大砍刀与真实裂屏的二次元鲸鱼娘桌面宠物",
   "main": "src/main/main.js",
   "license": "MIT",
   "scripts": {

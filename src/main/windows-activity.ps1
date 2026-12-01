@@ -1,4 +1,4 @@
-param([switch]$Daemon)
+﻿param([switch]$Daemon)
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -23,6 +23,15 @@ while ($null -ne ($requestLine = [Console]::ReadLine())) {
     if ($null -ne $request -and $null -ne $request.id) {
       $requestId = $request.id
     }
+
+    if ($request.command -eq 'list_apps') {
+      # 仅列出带可见主窗口的进程文件名，不读取窗口标题
+      $apps = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.ProcessName.ToLowerInvariant() + '.exe' } | Sort-Object -Unique)
+      $result = @{ id=$requestId; ok=$true; apps=$apps }
+      [Console]::WriteLine(($result | ConvertTo-Json -Compress))
+      continue
+    }
+
     $window = if ($request.command -eq 'sample') { [DeskBuddyWindows]::GetForegroundWindow() } else { [IntPtr]([long]$request.handle) }
     if ($window -eq [IntPtr]::Zero -or -not [DeskBuddyWindows]::IsWindow($window)) { throw 'window_missing' }
     [uint32]$targetProcessId = 0

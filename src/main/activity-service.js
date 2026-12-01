@@ -224,6 +224,18 @@ function createActivityService(deps) {
     });
   }
 
+  async function listRunningApps() {
+    const result = await activityMonitor.listApps();
+    if (!result || !result.ok) {
+      return { ok: false, apps: [], error: (result && result.error) || 'unavailable' };
+    }
+    const raw = Array.isArray(result.apps) ? result.apps : typeof result.apps === 'string' ? [result.apps] : [];
+    const filtered = raw
+      .map((name) => String(name || '').toLowerCase().trim())
+      .filter((name) => /^[a-z0-9_. -]{1,80}\.exe$/.test(name) && !PROTECTED_PROCESSES.has(name));
+    return { ok: true, apps: Array.from(new Set(filtered)).slice(0, 40) };
+  }
+
   function dispose() {
     clearVisitEscape();
     if (activityInterval) clearInterval(activityInterval);
@@ -239,6 +251,7 @@ function createActivityService(deps) {
     clearVisitEscape,
     armVisitEscape,
     operateEntertainment,
+    listRunningApps,
     poll,
     start,
     bindPowerEvents,

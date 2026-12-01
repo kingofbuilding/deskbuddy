@@ -33,20 +33,20 @@ function buildRecoveryLaunchArguments(app, userDataDir) {
 
 function createRecoveryShortcut(app, userDataDir, isAutomated) {
   if (process.platform !== 'win32' || isAutomated) return;
-  const shortcut = path.join(app.getPath('desktop'), '找回鱼鱼桌宠.lnk');
+  const shortcut = path.join(app.getPath('desktop'), '找回别摸鱼桌宠.lnk');
   // 只新增一次，不覆盖用户编辑过的快捷方式。
   if (fs.existsSync(shortcut)) return;
   const created = shell.writeShortcutLink(shortcut, 'create', {
     target: process.execPath,
     cwd: path.join(__dirname, '..', '..'),
     args: buildRecoveryLaunchArguments(app, userDataDir),
-    description: '找回鱼鱼，恢复正常大小和位置',
+    description: '找回别摸鱼鲸鱼娘，恢复正常大小和位置',
     icon: resolveIconPath(),
     iconIndex: 0,
     appUserModelId: APP_USER_MODEL_ID
   });
   if (!created) {
-    process.stderr.write('[DeskBuddy] 无法创建找回快捷方式: ' + shortcut + '\n');
+    process.stderr.write('[NoSlacking] 无法创建找回快捷方式: ' + shortcut + '\n');
   }
 }
 
@@ -60,13 +60,13 @@ function createTrayManager(deps) {
     );
 
     return Menu.buildFromTemplate([
-      { label: visible ? '收起到任务栏' : '显示宠物', click: () => deps.togglePetVisibility() },
+      { label: visible ? '一键隐身（老板键）  Ctrl+Alt+H' : '唤醒鱼鱼  Ctrl+Alt+H', click: () => deps.togglePetVisibility() },
       { label: '找回宠物（大小与位置复原）  Ctrl+Alt+P', click: () => deps.recoverPet() },
       { type: 'separator' },
       { label: '今日任务', click: () => deps.openPanel('tasks') },
       { label: '专注与休息', click: () => deps.openPanel('focus') },
-      { label: '设置与偏好', click: () => deps.openPanel('settings') },
-      { label: '陪伴模式', click: () => deps.openPanel('companion') },
+      { label: '设置与督促', click: () => deps.openPanel('settings') },
+      { label: '陪伴聊天', click: () => deps.openPanel('companion') },
       {
         label: '演示全屏特效',
         submenu: [
@@ -86,14 +86,14 @@ function createTrayManager(deps) {
           },
           { label: '四十米砍刀', click: () => deps.demoPetEffect('slash') },
           { label: '真实裂屏', click: () => deps.demoPetEffect('crack') },
-          { label: '撒花', click: () => deps.demoPetEffect('confetti') }
+          { label: '撒花庆祝', click: () => deps.demoPetEffect('confetti') }
         ]
       },
       { type: 'separator' },
       { label: '重置窗口位置', click: () => deps.resetPetPosition() },
       { type: 'separator' },
       { label: '打开数据文件夹', click: () => deps.openDataFolder() },
-      { label: '退出 DeskBuddy', click: () => deps.quitApp() }
+      { label: '退出 别摸鱼 · NoSlacking', click: () => deps.quitApp() }
     ]);
   }
 

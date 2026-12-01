@@ -68,6 +68,7 @@ const panels = new Map();
 let isQuitting = false;
 let lastSnapshot = null;
 let recallShortcut = false;
+let bossKeyShortcut = false;
 let pendingRecovery = false;
 
 function userDataDir() {
@@ -266,8 +267,8 @@ function createMainWindow(initialSettings) {
       hidePet();
       trayManager.displayBalloon({
         iconType: 'info',
-        title: 'DeskBuddy 还在运行',
-        content: '宠物已收起到任务栏。点击任务栏图标，或按 Ctrl+Alt+P 找回。'
+        title: '别摸鱼 · NoSlacking 还在运行',
+        content: '鱼鱼已收起到任务栏。按 Ctrl+Alt+H 一键唤醒，或按 Ctrl+Alt+P 复原位置。'
       });
     }
   });
@@ -540,6 +541,7 @@ function bootstrap() {
     getTaskbarWindow: () => taskbarWindow,
     getLastSnapshot: () => lastSnapshot,
     hasRecallShortcut: () => recallShortcut,
+    hasBossKeyShortcut: () => bossKeyShortcut,
     currentPetPosition,
     persistCurrentPetPosition,
     clearPopupHome: () => {
@@ -568,6 +570,9 @@ function bootstrap() {
   applyLaunchAtLogin(settings.launchAtLogin);
   if (!recallShortcut) {
     recallShortcut = globalShortcut.register('CommandOrControl+Alt+P', recoverPet);
+  }
+  if (!bossKeyShortcut) {
+    bossKeyShortcut = globalShortcut.register('CommandOrControl+Alt+H', togglePetVisibility);
   }
   if (process.platform === 'win32') {
     app.setUserTasks([
@@ -638,6 +643,7 @@ if (!gotLock) {
 
   app.on('will-quit', () => {
     if (recallShortcut) globalShortcut.unregister('CommandOrControl+Alt+P');
+    if (bossKeyShortcut) globalShortcut.unregister('CommandOrControl+Alt+H');
     trayManager.destroy();
   });
 }

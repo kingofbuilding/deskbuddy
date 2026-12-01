@@ -97,13 +97,38 @@
     return streak;
   }
 
+  /** 返回最近 N 天（含今天）的按日统计，按时间升序排列 */
+  function recentDays(stats, count, at) {
+    const s = stats || createStats();
+    const total = Math.max(1, Math.min(30, util.clampNumber(count, 1, 30, 7)));
+    const dayMs = 24 * 60 * 60 * 1000;
+    const anchor = util.isFiniteNumber(at) ? at : Date.now();
+    const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+    const result = [];
+    for (let offset = total - 1; offset >= 0; offset -= 1) {
+      const ts = anchor - offset * dayMs;
+      const d = new Date(ts);
+      const key = util.dayKey(ts);
+      const entry = (s.days && s.days[key]) || { completed: 0, focusSessions: 0, focusMinutes: 0 };
+      result.push({
+        key,
+        label: offset === 0 ? '今' : weekdays[d.getDay()],
+        completed: entry.completed || 0,
+        focusSessions: entry.focusSessions || 0,
+        focusMinutes: entry.focusMinutes || 0
+      });
+    }
+    return result;
+  }
+
   const api = {
     createStats,
     normalizeStats,
     recordTaskCompleted,
     recordFocusSession,
     dayStats,
-    computeStreak
+    computeStreak,
+    recentDays
   };
 
   if (isNode) {

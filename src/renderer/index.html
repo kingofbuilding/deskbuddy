@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';" />
-  <title>DeskBuddy</title>
+  <title>别摸鱼 · NoSlacking</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- 宠物主窗口 -->
-  <main id="pet-view" class="pet-stage" data-mode="pet" data-focusing="false" aria-label="DeskBuddy 桌面宠物">
+  <main id="pet-view" class="pet-stage" data-mode="pet" data-focusing="false" aria-label="别摸鱼 NoSlacking 桌面宠物">
     <div id="focus-pill" class="focus-pill" role="status" aria-live="polite">
       <span class="dot"></span>
       <span id="focus-pill-text">25:00</span>
@@ -95,11 +95,12 @@
       </button>
       <button class="menu-item" data-action="hide-pet">
         <span class="mi-icon" aria-hidden="true">—</span>
-        <span class="mi-label">收起到任务栏</span>
+        <span class="mi-label">一键隐身</span>
+        <span class="mi-hint">Ctrl+Alt+H</span>
       </button>
       <button class="menu-item" data-action="quit" data-danger="true">
         <span class="mi-icon" aria-hidden="true">✕</span>
-        <span class="mi-label">退出 DeskBuddy</span>
+        <span class="mi-label">退出 别摸鱼</span>
       </button>
     </nav>
 
@@ -152,6 +153,12 @@
                  placeholder="添加一个今天要完成的任务…" aria-label="任务标题" />
           <button class="btn-add" type="submit" title="添加任务">＋</button>
         </form>
+        <div class="due-preset-row" id="due-preset-row" aria-label="截止时间快捷选择">
+          <button type="button" class="due-chip selected" data-due-preset="none">不设截止</button>
+          <button type="button" class="due-chip" data-due-preset="1h">1 小时内</button>
+          <button type="button" class="due-chip" data-due-preset="18">今天 18:00</button>
+          <button type="button" class="due-chip" data-due-preset="23">今晚 23:00</button>
+        </div>
         <div class="form-error" id="task-error" role="alert"></div>
 
         <div class="progress-wrap">
@@ -162,10 +169,13 @@
           <div class="progress-bar"><div class="progress-fill" id="task-progress-fill"></div></div>
         </div>
 
-        <div class="section-label">待完成</div>
+        <div class="section-label">待完成 <span class="section-tip">双击标题可编辑 · 点 ▶ 直接专注</span></div>
         <ul class="task-list" id="task-list-pending" aria-label="待完成任务"></ul>
 
-        <div class="section-label" id="done-label" hidden>已完成</div>
+        <div class="section-row" id="done-header" hidden>
+          <div class="section-label" id="done-label">已完成</div>
+          <button type="button" class="link-btn" id="clear-done-tasks">清空已完成</button>
+        </div>
         <ul class="task-list" id="task-list-done" aria-label="已完成任务"></ul>
 
         <div class="empty-state" id="task-empty" hidden>
@@ -181,6 +191,9 @@
           <div class="focus-clock" id="focus-clock">25:00</div>
           <div class="focus-label" id="focus-label">准备开始</div>
           <div class="focus-task" id="focus-task"></div>
+          <select id="focus-task-select" class="text-input focus-task-select" aria-label="关联任务">
+            <option value="">不绑定具体任务</option>
+          </select>
           <div class="focus-actions">
             <button class="btn" data-tone="primary" id="focus-primary">开始专注</button>
             <button class="btn" id="focus-secondary" disabled>暂停</button>
@@ -227,6 +240,8 @@
           <div class="stat-cell"><div class="num" id="stat-done">0</div><div class="lbl">完成任务</div></div>
           <div class="stat-cell"><div class="num" id="stat-streak">0</div><div class="lbl">连续天数</div></div>
         </div>
+        <div class="section-label">近 7 天活跃趋势</div>
+        <div class="weekly-chart" id="weekly-chart" aria-label="近 7 天专注与任务趋势"></div>
       </div>
 
       <!-- 设置面板 -->
@@ -279,13 +294,21 @@
         <label class="setting-name" for="entertainment-apps">娱乐应用的进程文件名</label>
         <div class="setting-desc">每行一个 .exe；浏览器加入后，工作网页也会算娱乐。不会读取网页、窗口标题或聊天内容。</div>
         <textarea id="entertainment-apps" class="text-input initiative-input" rows="4" spellcheck="false" aria-label="娱乐应用列表"></textarea>
-        <div class="initiative-buttons"><button class="btn" id="save-entertainment-apps">保存应用列表</button><button class="btn" data-add-app="chrome.exe">加 Chrome</button><button class="btn" data-add-app="msedge.exe">加 Edge</button></div>
+        <div class="initiative-buttons">
+          <button class="btn" data-tone="primary" id="save-entertainment-apps">保存应用列表</button>
+          <button class="btn" id="scan-running-apps">🔍 扫描运行中应用</button>
+          <button class="btn" data-add-preset="games">+ 常见游戏</button>
+          <button class="btn" data-add-preset="media">+ 影音播放</button>
+          <button class="btn" data-add-app="chrome.exe">+ Chrome</button>
+          <button class="btn" data-add-app="msedge.exe">+ Edge</button>
+        </div>
+        <div class="running-apps-list" id="running-apps-list" hidden></div>
         <div class="setting-desc">关闭窗口由你点按钮后确认；自动督促可选最小化，随时能从任务栏恢复。Esc 让鱼鱼退回去。</div>
         <div class="setting-desc">自动督促按名单匹配前台应用，不识别视频画面。名单中的播放器即使不碰键鼠也计时，暂停播放也会算；锁屏和休眠不计时。默认每次出招间隔 15 分钟，免打扰时暂停。</div>
         <div class="initiative-buttons"><button class="btn" data-initiative="water">演示递水</button><button class="btn" data-initiative="task_nudge">演示抓任务</button><button class="btn" data-life="wave">打个招呼</button></div>
 
         <div class="section-label">窗口与找回</div>
-        <div class="setting-row"><div class="setting-info"><div class="setting-name">找回桌宠</div><div class="setting-desc" id="recall-help">点击任务栏图标恢复；Ctrl+Alt+P 复原大小和位置</div></div><button class="btn" id="recover-pet">找回</button></div>
+        <div class="setting-row"><div class="setting-info"><div class="setting-name">找回桌宠 / 老板键</div><div class="setting-desc" id="recall-help">Ctrl+Alt+P 复原位置；Ctrl+Alt+H 一键隐身/唤醒</div></div><button class="btn" id="recover-pet">找回</button></div>
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-name">窗口置顶</div>

@@ -34,6 +34,7 @@ function registerIpcHandlers(ctx) {
     const taskbar = ctx.getTaskbarWindow();
     return {
       recallShortcut: ctx.hasRecallShortcut(),
+      bossKeyShortcut: ctx.hasBossKeyShortcut(),
       tray: ctx.trayManager.getStatus(),
       taskbar:
         taskbar && !taskbar.isDestroyed()
@@ -275,6 +276,8 @@ function registerIpcHandlers(ctx) {
     }
     return ctx.activityService.operateEntertainment(command);
   });
+
+  ipcMain.handle('activity:list-apps', () => ctx.activityService.listRunningApps());
 }
 
 module.exports = { registerIpcHandlers };

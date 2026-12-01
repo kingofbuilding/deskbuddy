@@ -17,7 +17,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const fs = require('node:fs');
 
-const ALLOWED_COMMANDS = new Set(['sample', 'minimize', 'close']);
+const ALLOWED_COMMANDS = new Set(['sample', 'minimize', 'close', 'list_apps']);
 const REQUEST_TIMEOUT_MS = 5000;
 const MAX_CONSECUTIVE_TIMEOUTS = 3;
 
@@ -182,6 +182,7 @@ function createWindowsActivity(options) {
 
   return {
     sample: () => request('sample'),
+    listApps: () => request('list_apps'),
     operate: (command, target) => request(command, target),
     stop
   };

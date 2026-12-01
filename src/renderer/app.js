@@ -525,8 +525,39 @@
         const wasDrag = moved;
         endDrag(event);
         if (wasDrag) return;
-        // 单击：切换快捷菜单
+        // 单击：切换快捷菜单 + 累计连戳彩蛋
         ui.showMenu(!ui.isMenuOpen());
+        dispatch({ type: 'pet/poke', now: Date.now() });
+      });
+
+      // 支持拖放文件或文字到桌宠身上，直接生成一条今日任务
+      pet.addEventListener('dragover', (event) => {
+        event.preventDefault();
+        pet.classList.add('drop-hover');
+      });
+
+      pet.addEventListener('dragleave', () => {
+        pet.classList.remove('drop-hover');
+      });
+
+      pet.addEventListener('drop', (event) => {
+        event.preventDefault();
+        pet.classList.remove('drop-hover');
+        const dt = event.dataTransfer;
+        if (!dt) return;
+        let title = '';
+        if (dt.files && dt.files.length > 0 && dt.files[0].name) {
+          title = '处理文件：' + dt.files[0].name;
+        } else if (typeof dt.getData === 'function') {
+          const text = dt.getData('text/plain');
+          if (text && text.trim()) title = text.trim();
+        }
+        if (title) {
+          audio.unlock();
+          const res = dispatch({ type: 'tasks/add', title });
+          if (res.ok) ui.toast('鱼鱼已帮你记进今日清单！', 'ok');
+          else ui.toast('未能添加该任务（可能重复或超长）', 'warn');
+        }
       });
 
       pet.addEventListener('pointercancel', endDrag);
@@ -840,6 +871,58 @@
       };
       panels.el.close.addEventListener('click', close);
 
+      let selectedDuePreset = 'none';
+
+      const APP_PRESETS = {
+        games: [
+          'cs2.exe',
+          'valorant-win64-shipping.exe',
+          'league of legends.exe',
+          'genshinimpact.exe',
+          'yuanshen.exe',
+          'starrail.exe',
+          'minecraft.windows.exe',
+          'eldenring.exe',
+          'wutheringwaves.exe',
+          'steam.exe'
+        ],
+        media: [
+          'vlc.exe',
+          'mpv.exe',
+          'potplayermini64.exe',
+          'qqvideo.exe',
+          'iqiyi.exe',
+          'youku.exe',
+          'bilibili.exe'
+        ]
+      };
+
+      function resolveDueAt(preset) {
+        const now = new Date();
+        if (preset === '1h') return now.getTime() + 60 * 60 * 1000;
+        if (preset === '18' || preset === '23') {
+          const target = new Date(now.getTime());
+          target.setHours(Number(preset), 0, 0, 0);
+          if (target.getTime() <= now.getTime()) {
+            target.setDate(target.getDate() + 1);
+          }
+          return target.getTime();
+        }
+        return null;
+      }
+
+      // 截止时间快捷选择
+      if (panels.el.duePresetRow) {
+        panels.el.duePresetRow.addEventListener('click', (event) => {
+          const btn = event.target.closest('button[data-due-preset]');
+          if (!btn) return;
+          selectedDuePreset = btn.dataset.duePreset || 'none';
+          panels.el.duePresetRow.querySelectorAll('.due-chip').forEach((chip) => {
+            chip.classList.toggle('selected', chip === btn);
+          });
+        });
+      }
+
       // 任务表单
       panels.el.taskForm.addEventListener('submit', (event) => {
         event.preventDefault();
@@ -849,17 +932,74 @@
           panels.showError(panels.ERROR_TEXT.empty);
           return;
         }
-        dispatch({ type: 'tasks/add', title: value });
+        const dueAt = resolveDueAt(selectedDuePreset);
+        dispatch(dueAt ? { type: 'tasks/add', title: value, dueAt } : { type: 'tasks/add', title: value });
         panels.el.taskInput.value = '';
       });
 
       panels.el.taskInput.addEventListener('input', () => panels.clearError());
 
-      // 任务勾选 / 删除
+      if (panels.el.clearDoneTasks) {
+        panels.el.clearDoneTasks.addEventListener('click', () => {
+          dispatch({ type: 'tasks/clear-completed' });
+          ui.toast('已清空完成的任务', 'ok');
+        });
+      }
+
+      // 双击任务标题原地编辑
+      panels.el.body.addEventListener('dblclick', (event) => {
+        const titleEl = closestWith(event.target, 'taskEdit');
+        if (!titleEl || titleEl.querySelector('input')) return;
+        const taskId = titleEl.dataset.taskEdit;
+        const original = titleEl.textContent || '';
+        const input = doc.createElement('input');
+        input.type = 'text';
+        input.className = 'task-edit-input';
+        input.maxLength = 80;
+        input.value = original;
+        titleEl.textContent = '';
+        titleEl.appendChild(input);
+        input.focus();
+        input.select();
+
+        let finished = false;
+        const commit = (save) => {
+          if (finished) return;
+          finished = true;
+          const nextTitle = input.value.trim();
+          titleEl.textContent = save && nextTitle ? nextTitle : original;
+          if (save && nextTitle && nextTitle !== original) {
+            dispatch({ type: 'tasks/edit', id: taskId, title: nextTitle });
+          }
+        };
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit(true);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            commit(false);
+          }
+        });
+        input.addEventListener('blur', () => commit(true));
+      });
+
+      // 任务勾选 / 单条专注 / 删除 / 设置快捷交互
       panels.el.body.addEventListener('click', (event) => {
         const toggle = closestWith(event.target, 'taskToggle');
         if (toggle) {
           dispatch({ type: 'tasks/toggle', id: toggle.dataset.taskToggle });
+          return;
+        }
+        const focusTaskBtn = closestWith(event.target, 'taskFocus');
+        if (focusTaskBtn) {
+          const taskId = focusTaskBtn.dataset.taskFocus;
+          dispatch({
+            type: 'focus/start',
+            minutes: (state && state.settings && state.settings.focusDurationMinutes) || 25,
+            taskId
+          });
+          api.window.openPanel('focus').catch(() => {});
           return;
         }
         const remove = closestWith(event.target, 'taskRemove');
@@ -867,6 +1007,32 @@
           const node = remove.closest('.task-item');
           if (node) node.classList.add('removing');
           global.setTimeout(() => dispatch({ type: 'tasks/remove', id: remove.dataset.taskRemove }), 160);
+          return;
+        }
+
+        const addAppBtn = event.target.closest('[data-add-app]');
+        if (addAppBtn && panels.el.entertainmentApps) {
+          const appName = addAppBtn.dataset.addApp;
+          const current = panels.el.entertainmentApps.value.trim();
+          const nextValue = current ? current + '\n' + appName : appName;
+          dispatch({ type: 'settings/update', patch: { entertainmentApps: nextValue } });
+          addAppBtn.classList.add('added');
+          if (addAppBtn.classList.contains('running-app-chip')) {
+            addAppBtn.textContent = '✓ ' + appName;
+          }
+          ui.toast('已添加 ' + appName, 'ok');
+          return;
+        }
+
+        const presetBtn = event.target.closest('[data-add-preset]');
+        if (presetBtn && panels.el.entertainmentApps) {
+          const preset = APP_PRESETS[presetBtn.dataset.addPreset];
+          if (preset) {
+            const current = panels.el.entertainmentApps.value.trim();
+            const nextValue = (current ? current + '\n' : '') + preset.join('\n');
+            dispatch({ type: 'settings/update', patch: { entertainmentApps: nextValue } });
+            ui.toast('已合并预设应用名单', 'ok');
+          }
           return;
         }
 
@@ -894,6 +1060,12 @@
           handleTalk(talkBtn.dataset.talk);
         }
       });
+
+      if (panels.el.focusTaskSelect) {
+        panels.el.focusTaskSelect.addEventListener('change', () => {
+          dispatch({ type: 'focus/bind-task', taskId: panels.el.focusTaskSelect.value || null });
+        });
+      }
 
       // 专注按钮
       panels.el.focusPrimary.addEventListener('click', () => {
@@ -959,10 +1131,27 @@
         dispatch({ type: 'settings/update', patch: { entertainmentApps: panels.el.entertainmentApps.value } });
         ui.toast('娱乐应用列表已保存', 'ok');
       });
-      doc.querySelectorAll('[data-add-app]').forEach((button) => button.addEventListener('click', () => {
-        const apps = panels.el.entertainmentApps.value.trim();
-        dispatch({ type: 'settings/update', patch: { entertainmentApps: apps + '\n' + button.dataset.addApp } });
-      }));
+      if (panels.el.scanRunningApps) {
+        panels.el.scanRunningApps.addEventListener('click', async () => {
+          if (!api.listRunningApps) {
+            ui.toast('当前环境不支持扫描运行应用', 'warn');
+            return;
+          }
+          panels.el.scanRunningApps.disabled = true;
+          try {
+            const reply = await api.listRunningApps();
+            if (reply && reply.ok) {
+              panels.renderRunningApps(reply.apps, panels.el.entertainmentApps.value);
+            } else {
+              ui.toast('扫描失败，请稍后再试', 'warn');
+            }
+          } catch (_) {
+            ui.toast('扫描运行应用失败', 'warn');
+          } finally {
+            panels.el.scanRunningApps.disabled = false;
+          }
+        });
+      }
       doc.querySelectorAll('[data-initiative]').forEach((button) => button.addEventListener('click', () => dispatch({ type: 'initiative/demo', kind: button.dataset.initiative })));
       doc.querySelectorAll('[data-life]').forEach((button) => button.addEventListener('click', () => dispatch({ type: 'pet/wave' })));
 

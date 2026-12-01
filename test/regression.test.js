@@ -155,4 +155,69 @@ test('constants: 受保护进程清单不包含开发工具残留', () => {
   assert.equal(PROTECTED_PROCESSES.has('codex.exe'), false);
   assert.equal(PROTECTED_PROCESSES.has('explorer.exe'), true);
   assert.equal(PROTECTED_PROCESSES.has('electron.exe'), true);
+  assert.equal(PROTECTED_PROCESSES.has('noslacking.exe'), true);
+});
+
+test('tasks/edit & tasks/clear-completed: 支持原地编辑标题与清空已完成任务', () => {
+  let state = appState.createInitialState({ now: T0 });
+  state = appState.reduce(state, { type: 'tasks/add', title: '初版标题' }).state;
+  state = appState.reduce(state, { type: 'tasks/add', title: '另一条任务' }).state;
+  const id1 = state.tasks[0].id;
+
+  const dupEdit = appState.reduce(state, { type: 'tasks/edit', id: id1, title: '另一条任务' });
+  assert.equal(dupEdit.ok, false);
+  assert.equal(dupEdit.error, 'duplicate');
+
+  const edited = appState.reduce(state, { type: 'tasks/edit', id: id1, title: '修改后的标题' });
+  assert.equal(edited.ok, true);
+  assert.equal(edited.state.tasks[0].title, '修改后的标题');
+
+  const done = appState.reduce(edited.state, { type: 'tasks/toggle', id: id1 }).state;
+  const cleared = appState.reduce(done, { type: 'tasks/clear-completed' });
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.removed, 1);
+  assert.equal(cleared.state.tasks.length, 1);
+  assert.equal(cleared.state.tasks[0].title, '另一条任务');
+});
+
+test('stats.recentDays & focus/bind-task: 近 7 天统计趋势与切换专注关联任务', () => {
+  let state = appState.createInitialState({ now: T0 });
+  state = appState.reduce(state, { type: 'tasks/add', title: '写设计稿' }).state;
+  state = appState.reduce(state, { type: 'tasks/add', title: '发版本' }).state;
+  state = appState.reduce(state, { type: 'focus/start', minutes: 25, taskId: state.tasks[0].id }).state;
+  assert.equal(state.timers.focus.taskId, state.tasks[0].id);
+
+  const rebound = appState.reduce(state, { type: 'focus/bind-task', taskId: state.tasks[1].id });
+  assert.equal(rebound.ok, true);
+  assert.equal(rebound.state.timers.focus.taskId, state.tasks[1].id);
+  assert.equal(rebound.state.ui.focusTaskId, state.tasks[1].id);
+
+  let stats = statsCore.createStats();
+  stats = statsCore.recordTaskCompleted(stats, T0);
+  stats = statsCore.recordFocusSession(stats, T0 - 24 * 60 * MIN, 25);
+  const recent = statsCore.recentDays(stats, 7, T0);
+  assert.equal(recent.length, 7);
+  assert.equal(recent[6].label, '今');
+  assert.equal(recent[6].completed, 1);
+  assert.equal(recent[5].focusSessions, 1);
+});
+
+test('pet/poke: 连戳 3 次触发软萌彩蛋，连戳 6 次触发气鼓鼓砍刀警告', () => {
+  let state = appState.createInitialState({ now: T0 });
+  let res;
+  for (let i = 1; i <= 3; i += 1) {
+    res = appState.reduce(state, { type: 'pet/poke', now: T0 + i * 300 });
+    state = res.state;
+  }
+  assert.equal(res.level, 'soft');
+  assert.equal(state.ui.bubble.title, '摸摸鱼鱼');
+  assert.ok(res.effects.some((e) => e.type === 'pet-wave'));
+
+  for (let i = 4; i <= 6; i += 1) {
+    res = appState.reduce(state, { type: 'pet/poke', now: T0 + i * 300 });
+    state = res.state;
+  }
+  assert.equal(state.pet.current, 'effect');
+  assert.equal(state.pet.effect, 'slash');
+  assert.ok(res.effects.some((e) => e.type === 'effect' && e.name === 'slash'));
 });

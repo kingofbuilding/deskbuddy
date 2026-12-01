@@ -4,14 +4,17 @@
  * 主进程共享常量与策略配置。
  */
 
-const APP_USER_MODEL_ID = 'com.deskbuddy.pet';
+const APP_NAME = '别摸鱼 · NoSlacking';
 
-const TRAY_TOOLTIP = '鱼鱼 DeskBuddy · 单击找回桌宠，右键打开菜单';
+const APP_USER_MODEL_ID = 'com.noslacking.pet';
+
+const TRAY_TOOLTIP = '别摸鱼 · NoSlacking（单击找回鱼鱼，右键打开菜单）';
 
 /** 绝不允许纳入娱乐督促的系统/宿主进程 */
 const PROTECTED_PROCESSES = new Set([
   'electron.exe',
   'deskbuddy.exe',
+  'noslacking.exe',
   'powershell.exe',
   'pwsh.exe',
   'explorer.exe',
@@ -38,6 +41,7 @@ const POINTER_POLL_INTERVAL_MS = 80;
 const VISIT_ESCAPE_TIMEOUT_MS = 14000;
 
 module.exports = {
+  APP_NAME,
   APP_USER_MODEL_ID,
   TRAY_TOOLTIP,
   PROTECTED_PROCESSES,

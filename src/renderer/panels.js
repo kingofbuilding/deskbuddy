@@ -35,10 +35,13 @@
       // tasks
       taskForm: doc.getElementById('task-form'),
       taskInput: doc.getElementById('task-input'),
+      duePresetRow: doc.getElementById('due-preset-row'),
       taskError: doc.getElementById('task-error'),
       pendingList: doc.getElementById('task-list-pending'),
       doneList: doc.getElementById('task-list-done'),
+      doneHeader: doc.getElementById('done-header'),
       doneLabel: doc.getElementById('done-label'),
+      clearDoneTasks: doc.getElementById('clear-done-tasks'),
       empty: doc.getElementById('task-empty'),
       progressText: doc.getElementById('task-progress-text'),
       progressPct: doc.getElementById('task-progress-pct'),
@@ -48,6 +51,7 @@
       clock: doc.getElementById('focus-clock'),
       focusLabel: doc.getElementById('focus-label'),
       focusTask: doc.getElementById('focus-task'),
+      focusTaskSelect: doc.getElementById('focus-task-select'),
       focusPrimary: doc.getElementById('focus-primary'),
       focusSecondary: doc.getElementById('focus-secondary'),
       focusComplete: doc.getElementById('focus-complete'),
@@ -59,6 +63,7 @@
       statFocus: doc.getElementById('stat-focus'),
       statDone: doc.getElementById('stat-done'),
       statStreak: doc.getElementById('stat-streak'),
+      weeklyChart: doc.getElementById('weekly-chart'),
 
       // settings
       dndSwitch: doc.getElementById('dnd-setting'),
@@ -78,6 +83,8 @@
       guardMode: doc.getElementById('guard-mode'),
       entertainmentApps: doc.getElementById('entertainment-apps'),
       saveEntertainmentApps: doc.getElementById('save-entertainment-apps'),
+      scanRunningApps: doc.getElementById('scan-running-apps'),
+      runningAppsList: doc.getElementById('running-apps-list'),
       initiativeStatus: doc.getElementById('initiative-status'),
       launchDesc: doc.getElementById('launch-desc'),
       scaleValue: doc.getElementById('scale-value'),
@@ -97,6 +104,8 @@
 
     let kind = '';
     let lastSignature = '';
+    let lastFocusSelectSignature = '';
+    let lastWeeklySignature = '';
     let lastTalkText = '';
     let errorTimer = null;
     const taskNodes = new Map();
@@ -104,7 +113,7 @@
     const TITLES = {
       tasks: '今日任务',
       focus: '专注与休息',
-      settings: '设置',
+      settings: '设置与督促',
       companion: '和鱼鱼聊聊'
     };
 
@@ -154,6 +163,8 @@
       const title = doc.createElement('div');
       title.className = 'task-title';
       title.textContent = task.title;
+      title.dataset.taskEdit = task.id;
+      title.title = '双击编辑标题';
       main.appendChild(title);
 
       const meta = doc.createElement('div');
@@ -178,6 +189,20 @@
       }
       main.appendChild(meta);
 
+      li.appendChild(check);
+      li.appendChild(main);
+
+      if (!task.completed) {
+        const focusBtn = doc.createElement('button');
+        focusBtn.className = 'task-focus-btn';
+        focusBtn.type = 'button';
+        focusBtn.dataset.taskFocus = task.id;
+        focusBtn.title = '绑定该任务并开始专注';
+        focusBtn.setAttribute('aria-label', '专注任务 ' + task.title);
+        focusBtn.textContent = '▶';
+        li.appendChild(focusBtn);
+      }
+
       const del = doc.createElement('button');
       del.className = 'task-del';
       del.type = 'button';
@@ -186,8 +211,6 @@
       del.setAttribute('aria-label', '删除任务 ' + task.title);
       del.textContent = '✕';
 
-      li.appendChild(check);
-      li.appendChild(main);
       li.appendChild(del);
       return li;
     }
@@ -221,6 +244,7 @@
           taskNodes.set(task.id, node);
         }
 
+        if (el.doneHeader) el.doneHeader.hidden = done.length === 0;
         el.doneLabel.hidden = done.length === 0;
         if (pending.length === 0 && done.length > 0) {
           const hint = doc.createElement('li');
@@ -269,8 +293,30 @@
       el.clock.textContent = util.formatClock(remaining);
       el.clock.classList.toggle('paused', focus.status === 'paused');
 
-      const task = focus.taskId ? tasksModule.findTask(state.tasks, focus.taskId) : null;
+      const activeTaskId = focus.taskId || state.ui.focusTaskId || null;
+      const task = activeTaskId ? tasksModule.findTask(state.tasks, activeTaskId) : null;
       el.focusTask.textContent = task ? '任务：' + task.title : '未关联任务';
+
+      if (el.focusTaskSelect && doc.activeElement !== el.focusTaskSelect) {
+        const pending = state.tasks.filter((item) => !item.completed || item.id === activeTaskId);
+        const selectSig =
+          (activeTaskId || '') + '|' + pending.map((t) => t.id + ':' + t.title).join(',');
+        if (selectSig !== lastFocusSelectSignature) {
+          el.focusTaskSelect.textContent = '';
+          const noneOpt = doc.createElement('option');
+          noneOpt.value = '';
+          noneOpt.textContent = '不绑定具体任务';
+          el.focusTaskSelect.appendChild(noneOpt);
+          for (const item of pending) {
+            const opt = doc.createElement('option');
+            opt.value = item.id;
+            opt.textContent = item.title;
+            el.focusTaskSelect.appendChild(opt);
+          }
+          el.focusTaskSelect.value = task ? task.id : '';
+          lastFocusSelectSignature = selectSig;
+        }
+      }
 
       if (focus.status === 'running') {
         el.focusLabel.textContent = '专注进行中，别切窗口';
@@ -309,6 +355,79 @@
       el.statFocus.textContent = String(today.focusSessions);
       el.statDone.textContent = String(today.completed);
       el.statStreak.textContent = String(statsModule.computeStreak(state.stats, state.now));
+
+      if (el.weeklyChart && typeof statsModule.recentDays === 'function') {
+        const days = statsModule.recentDays(state.stats, 7, state.now);
+        const weeklySig = days.map((d) => d.key + ':' + d.completed + ':' + d.focusSessions).join('|');
+        if (weeklySig !== lastWeeklySignature) {
+          el.weeklyChart.textContent = '';
+          const maxScore = Math.max(1, ...days.map((d) => d.completed + d.focusSessions));
+          for (const day of days) {
+            const score = day.completed + day.focusSessions;
+            const col = doc.createElement('div');
+            col.className = 'weekly-col' + (day.label === '今' ? ' today' : '');
+            col.title =
+              day.key +
+              '：完成 ' +
+              day.completed +
+              ' 项，专注 ' +
+              day.focusSessions +
+              ' 轮（' +
+              day.focusMinutes +
+              ' 分）';
+
+            const val = doc.createElement('div');
+            val.className = 'weekly-val';
+            val.textContent = score > 0 ? String(score) : '';
+
+            const wrap = doc.createElement('div');
+            wrap.className = 'weekly-bar-wrap';
+            const bar = doc.createElement('div');
+            bar.className = 'weekly-bar' + (score === 0 ? ' empty' : '');
+            bar.style.height = (score === 0 ? 4 : Math.max(10, Math.round((score / maxScore) * 48))) + 'px';
+            wrap.appendChild(bar);
+
+            const lbl = doc.createElement('div');
+            lbl.className = 'weekly-day';
+            lbl.textContent = day.label;
+
+            col.appendChild(val);
+            col.appendChild(wrap);
+            col.appendChild(lbl);
+            el.weeklyChart.appendChild(col);
+          }
+          lastWeeklySignature = weeklySig;
+        }
+      }
+    }
+
+    function renderRunningApps(apps, currentText) {
+      if (!el.runningAppsList) return;
+      const existing = new Set(
+        String(currentText || '')
+          .toLowerCase()
+          .split(/[\n,;，；]+/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+      );
+      el.runningAppsList.textContent = '';
+      if (!Array.isArray(apps) || apps.length === 0) {
+        const empty = doc.createElement('span');
+        empty.className = 'setting-desc';
+        empty.textContent = '未检测到其他运行中的桌面窗口。';
+        el.runningAppsList.appendChild(empty);
+      } else {
+        for (const name of apps) {
+          const btn = doc.createElement('button');
+          btn.type = 'button';
+          const already = existing.has(name);
+          btn.className = 'running-app-chip' + (already ? ' added' : '');
+          btn.dataset.addApp = name;
+          btn.textContent = (already ? '✓ ' : '+ ') + name;
+          el.runningAppsList.appendChild(btn);
+        }
+      }
+      el.runningAppsList.hidden = false;
     }
 
     /* ---------------- 设置 ---------------- */
@@ -409,8 +528,10 @@
       doc.getElementById('pet-view').hidden = true;
       el.view.dataset.panel = kind;
       el.view.hidden = false;
-      el.title.textContent = TITLES[kind] || 'DeskBuddy';
+      el.title.textContent = TITLES[kind] || '别摸鱼 · NoSlacking';
       lastSignature = '';
+      lastFocusSelectSignature = '';
+      lastWeeklySignature = '';
       lastTalkText = '';
       if (kind === 'tasks' && el.taskInput) {
         global.setTimeout(() => el.taskInput.focus(), 60);
@@ -443,6 +564,7 @@
       focusInput,
       getKind,
       setTalk,
+      renderRunningApps,
       ERROR_TEXT
     };
   }
