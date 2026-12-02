@@ -293,11 +293,13 @@
     });
     if (!result.ok) return { state, effects, ok: false, error: result.reason };
 
+    if (result.task === result.previous) return { state, effects, ok: true, task: result.task };
     let next = cloneState(state);
     next.tasks = result.tasks;
 
     if (!result.task.completed) {
-      addEffects(effects, ['persist-tasks']);
+      next.stats = statsModule.undoTaskCompleted(state.stats, result.previous);
+      addEffects(effects, ['persist-tasks', 'persist-stats']);
       return { state: syncBasePet(next), effects, ok: true, task: result.task };
     }
 
@@ -709,12 +711,10 @@
    *  2. 没有关联任务但清单里还有未完成的 -> 弹出任务选择，让用户确认是哪一件；
    *  3. 清单是空的 -> 只结算这一轮专注，并说明情况。
    */
-  function completeAfterFocus(state, effects) {
-    const bubble = state.ui.bubble;
-    const taskId = state.ui.focusTaskId || (bubble && bubble.taskId) || null;
+  function completeAfterFocus(state, effects, taskId) {
     const task = taskId ? tasksModule.findTask(state.tasks, taskId) : null;
 
-    if (task && !task.completed) {
+    if (task) {
       let worked = actTaskToggle(state, { id: task.id, completed: true }, effects).state;
       worked = maybeSettleFocusSession(worked, effects);
       return worked;
@@ -841,7 +841,7 @@
     if (bubble.kind === 'focus_done') {
       switch (action.actionId) {
         case 'complete':
-          return { state: completeAfterFocus(clearBubble(state, effects), effects), effects, ok: true };
+          return { state: completeAfterFocus(clearBubble(state, effects), effects, bubble.taskId || state.ui.focusTaskId), effects, ok: true };
         case 'extend':
           return actFocusExtend(clearBubble(state, effects), { minutes: EXTEND_MINUTES }, effects);
         case 'snooze': {
