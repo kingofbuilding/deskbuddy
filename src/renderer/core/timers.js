@@ -298,9 +298,10 @@
     const issues = [];
     const base = createInitialState();
     let missed = null;
+    let completedFocus = null;
 
     if (!raw || typeof raw !== 'object') {
-      return { state: base, missed: null, issues: ['计时状态缺失，已重置'] };
+      return { state: base, missed: null, completedFocus, issues: ['计时状态缺失，已重置'] };
     }
 
     const state = util.deepClone(base);
@@ -316,11 +317,13 @@
         : 0;
       const previousSessions = util.isFiniteNumber(rawFocus.completedSessions) ? rawFocus.completedSessions : 0;
 
+      state.focus.completedSessions = previousSessions;
       if (status === 'running' && endsAt === null) {
         issues.push('专注计时缺少结束时间，已重置');
       } else if (status === 'running' && at >= endsAt) {
         // 专注在关闭期间结束：只记录一次，并按“错过多久”决定是否补提醒
         const overdue = at - endsAt;
+        completedFocus = { endsAt, totalMs };
         state.focus = {
           status: 'idle',
           taskId: null,
@@ -385,7 +388,7 @@
       state.meta.lastReminderAt = raw.meta.lastReminderAt;
     }
 
-    return { state: rescheduleBreak(state, at), missed, issues };
+    return { state: rescheduleBreak(state, at), missed, completedFocus, issues };
   }
 
   const api = {

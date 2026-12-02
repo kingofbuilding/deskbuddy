@@ -5,6 +5,7 @@ const { isDeepStrictEqual } = require('node:util');
 const tasks = require('../renderer/core/tasks.js');
 const settings = require('../renderer/core/settings.js');
 const stats = require('../renderer/core/stats.js');
+const appState = require('../renderer/core/app-state.js');
 const { writeJsonAtomic } = require('./storage.js');
 
 const filters = [{ name: 'NoSlacking 备份', extensions: ['json'] }];
@@ -80,8 +81,16 @@ function restoreBackup(dialog, owner, store) {
     buttons: ['取消', '恢复'], defaultId: 0, cancelId: 0, noLink: true
   });
   if (answer !== 1) return { canceled: true };
-  store.replaceAll(backup.data);
-  return { ok: true, data: backup.data };
+  const restoredAt = Date.now();
+  const { data } = backup;
+  const restored = appState.hydrate(data, restoredAt);
+  let session = data.session;
+  if (restored.completedFocus) {
+    session = { ...session, timers: restored.state.timers, stats: restored.state.stats, focusTaskId: restored.state.ui.focusTaskId };
+  }
+  store.replaceAll({ ...data, session });
+  // The current window can show the missed reminder once. Restarts read the settled session.
+  return { ok: true, data, restoredAt };
 }
 
 module.exports = { exportBackup, restoreBackup };

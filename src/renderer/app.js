@@ -341,7 +341,7 @@
           await Promise.all(activeWrites);
           reply = await api.restoreBackup();
           if (reply.ok) {
-            state = core.appState.hydrate(reply.data, Date.now()).state;
+            state = core.appState.hydrate(reply.data, reply.restoredAt).state;
             saveGeneration += 1;
             pendingSave = { tasks: false, settings: false, session: false };
             effects.stop();
@@ -745,6 +745,7 @@
           Date.now()
         );
         state = hydrated.state;
+        if (hydrated.completedFocus) trackWrite(api.saveSession(sessionPayload()), '计时');
         if (hydrated.issues.length > 0) {
           ui.toast('检测到数据异常，已自动修复 ' + hydrated.issues.length + ' 项', 'warn', 5000);
         }

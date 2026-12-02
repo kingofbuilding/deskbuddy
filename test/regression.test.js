@@ -43,6 +43,66 @@ test('storage: 多次 loadAll 不会重复叠加 issues，且支持单文件 loa
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+test('restoring an idle focus timer preserves completed rounds', () => {
+  const initial = appState.createInitialState({ now: T0 });
+  const running = appState.reduce(initial, { type: 'focus/start', minutes: 1 }).state;
+  const finished = appState.reduce(running, { type: 'tick', now: T0 + MIN }).state;
+  assert.equal(finished.timers.focus.completedSessions, 1);
+  const session = { timers: finished.timers, stats: finished.stats };
+  const reopened = appState.hydrate({ tasks: [], settings: finished.settings, session }, T0 + 2 * MIN);
+  assert.equal(reopened.state.timers.focus.completedSessions, 1);
+  assert.equal(reopened.state.stats.totalFocusSessions, 1);
+});
+
+test('import commits expired focus exactly once on its end date, before the app can restart', t => {
+  const backup = require('../src/main/backup.js');
+  const ended = new Date(2026, 10, 1, 23, 59, 0).getTime();
+  const restoredAt = ended + 2 * MIN;
+  t.mock.method(Date, 'now', () => restoredAt);
+  const initial = appState.createInitialState({ now: ended - 25 * MIN });
+  const running = appState.reduce(initial, { type: 'focus/start', minutes: 25 }).state;
+  const data = { tasks: running.tasks, settings: running.settings, session: { timers: running.timers, stats: running.stats } };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskbuddy-expired-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'focus.json');
+  const storeDir = path.join(dir, 'live');
+  const store = createStore({ dir: storeDir });
+  const dialog = { showSaveDialogSync: () => file, showOpenDialogSync: () => [file], showMessageBoxSync: () => 1 };
+  backup.exportBackup(dialog, {}, store, data);
+  const reply = backup.restoreBackup(dialog, {}, store);
+  assert.equal(reply.restoredAt, restoredAt);
+  const current = appState.hydrate(reply.data, reply.restoredAt);
+  assert.equal(current.missed?.kind, 'focus');
+  const durable = createStore({ dir: storeDir }).loadAll();
+  assert.equal(durable.session.timers.focus.status, 'idle');
+  for (const state of [current.state, appState.hydrate(durable, restoredAt + 1000).state]) {
+    assert.equal(state.timers.focus.completedSessions, 1);
+    assert.equal(state.stats.totalFocusSessions, 1);
+    assert.equal(statsCore.dayStats(state.stats, ended).focusMinutes, 25);
+    assert.equal(statsCore.dayStats(state.stats, restoredAt).focusSessions, 0);
+  }
+  assert.equal(appState.hydrate(durable, restoredAt + 1000).missed, null);
+});
+
+test('a restored timer crossing midnight before its next tick uses its scheduled end date', () => {
+  const end = new Date(2026, 10, 1, 23, 59, 59, 950).getTime();
+  const initial = appState.createInitialState({ now: end - MIN });
+  const running = appState.reduce(initial, { type: 'focus/start', minutes: 1 }).state;
+  const session = { timers: running.timers, stats: running.stats };
+  const restored = appState.hydrate({ tasks: [], settings: initial.settings, session }, end - 100);
+  const finished = appState.reduce(restored.state, { type: 'tick', now: end + 100 }).state;
+  assert.equal(statsCore.dayStats(finished.stats, end).focusSessions, 1);
+  assert.equal(statsCore.dayStats(finished.stats, end + 100).focusSessions, 0);
+});
+
+test('a stale expired focus records its minutes even when no reminder is due', () => {
+  const initial = appState.createInitialState({ now: T0 });
+  const running = appState.reduce(initial, { type: 'focus/start', minutes: 10 }).state;
+  const restored = appState.hydrate({ tasks: [], settings: initial.settings,
+    session: { timers: running.timers, stats: running.stats } }, T0 + 24 * 60 * MIN);
+  assert.equal(restored.missed, null);
+  assert.equal(statsCore.dayStats(restored.state.stats, T0).focusMinutes, 10);
+});
 
 test('hydrate: 能从 session.stats 恢复统计数据而不清零', () => {
   const initial = appState.createInitialState({ now: T0 });
