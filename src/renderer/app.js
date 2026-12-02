@@ -46,7 +46,9 @@
         bubble: state.ui.bubble,
         companionMode: state.ui.companionMode,
         focusTaskId: state.ui.focusTaskId,
-        recovered: state.ui.recovered
+        recovered: state.ui.recovered,
+        backupStatus: state.ui.backupStatus,
+        backupBusy: state.ui.backupBusy
       }
     };
   }
@@ -87,6 +89,9 @@
     let dragging = false;
     let pendingSave = { tasks: false, settings: false, session: false };
     let saveTimer = null;
+    const activeWrites = new Set();
+    let restoring = false;
+    let saveGeneration = 0;
     let lastChatterCheck = 0;
 
     const life = core.petLife
@@ -148,20 +153,20 @@
     }
 
     function flushSaves() {
-      if (!pendingSave.tasks && !pendingSave.settings && !pendingSave.session) return;
+      if (restoring || (!pendingSave.tasks && !pendingSave.settings && !pendingSave.session)) return;
       const tasksDue = pendingSave.tasks;
       const settingsDue = pendingSave.settings;
       const sessionDue = pendingSave.session;
       pendingSave = { tasks: false, settings: false, session: false };
 
       if (tasksDue) {
-        api.saveTasks(state.tasks).then(handleSaveResult('任务')).catch(handleSaveFailure('任务'));
+        trackWrite(api.saveTasks(state.tasks), '任务');
       }
       if (settingsDue) {
-        api.saveSettings(state.settings).then(handleSaveResult('设置')).catch(handleSaveFailure('设置'));
+        trackWrite(api.saveSettings(state.settings), '设置');
       }
       if (sessionDue) {
-        api.saveSession(sessionPayload()).then(handleSaveResult('计时')).catch(handleSaveFailure('计时'));
+        trackWrite(api.saveSession(sessionPayload()), '计时');
       }
     }
 
@@ -174,12 +179,19 @@
       }, 260);
     }
 
-    function handleSaveResult(label) {
+    function trackWrite(promise, label) {
+      const write = promise.then(handleSaveResult(label, saveGeneration)).catch(handleSaveFailure(label));
+      activeWrites.add(write);
+      write.finally(() => activeWrites.delete(write));
+    }
+
+    function handleSaveResult(label, generation) {
       return (result) => {
         if (result && result.ok === false) {
           ui.toast(label + '保存失败：' + (result.error || '未知错误'), 'error', 6000);
           // 重新安排一次，避免瞬时失败后数据永久丢失
           global.setTimeout(() => {
+            if (generation !== saveGeneration) return;
             if (label === '任务') scheduleSave(['tasks']);
             if (label === '设置') scheduleSave(['settings']);
             if (label === '计时') scheduleSave(['session']);
@@ -316,7 +328,44 @@
       }, 60);
     }
 
+    async function transferBackup(type) {
+      if (state.ui.backupBusy) return;
+      restoring = type === 'backup/restore';
+      state.ui.backupBusy = true;
+      state.ui.backupStatus = restoring ? '正在选择备份…' : '正在备份…';
+      broadcast();
+      try {
+        let reply;
+        if (restoring) {
+          // No new saves are sent while the native picker and restore transaction run.
+          await Promise.all(activeWrites);
+          reply = await api.restoreBackup();
+          if (reply.ok) {
+            state = core.appState.hydrate(reply.data, reply.restoredAt).state;
+            saveGeneration += 1;
+            pendingSave = { tasks: false, settings: false, session: false };
+            effects.stop();
+            if (performance) performance.stop();
+            scheduleBubbleDismiss();
+          }
+        } else {
+          reply = await api.exportBackup({ tasks: state.tasks, settings: state.settings, session: sessionPayload() });
+        }
+        if (reply.canceled) state.ui.backupStatus = '已取消';
+        else if (!reply.ok) throw new Error(reply.error || '操作失败');
+        else state.ui.backupStatus = reply.warning || (restoring ? '已恢复备份' : '已保存备份');
+      } catch (error) {
+        state.ui.backupStatus = (restoring ? '恢复失败：' : '备份失败：') + error.message;
+      } finally {
+        restoring = false;
+        state.ui.backupBusy = false;
+        flushSaves();
+        afterStateChange();
+      }
+    }
+
     function dispatch(action) {
+      if (action.type === 'backup/export' || action.type === 'backup/restore') return transferBackup(action.type);
       const previous = state;
       let result;
       try {
@@ -696,6 +745,7 @@
           Date.now()
         );
         state = hydrated.state;
+        if (hydrated.completedFocus) trackWrite(api.saveSession(sessionPayload()), '计时');
         if (hydrated.issues.length > 0) {
           ui.toast('检测到数据异常，已自动修复 ' + hydrated.issues.length + ' 项', 'warn', 5000);
         }
@@ -988,7 +1038,7 @@
       panels.el.body.addEventListener('click', (event) => {
         const toggle = closestWith(event.target, 'taskToggle');
         if (toggle) {
-          dispatch({ type: 'tasks/toggle', id: toggle.dataset.taskToggle });
+          dispatch({ type: 'tasks/toggle', id: toggle.dataset.taskToggle, completed: toggle.getAttribute('aria-checked') !== 'true' });
           return;
         }
         const focusTaskBtn = closestWith(event.target, 'taskFocus');
@@ -1095,7 +1145,8 @@
           ui.toast('当前专注没有关联任务', 'warn');
           return;
         }
-        dispatch({ type: 'tasks/toggle', id: taskId, completed: true });
+        const task = core.tasks.findTask(state.tasks, taskId);
+        if (task) dispatch({ type: 'tasks/toggle', id: taskId, completed: !task.completed });
       });
 
       // 开关
@@ -1160,6 +1211,8 @@
         dispatch({ type: 'settings/update', patch: { companionMode: !state.ui.companionMode } });
       });
 
+      panels.el.exportBackup.addEventListener('click', () => dispatch({ type: 'backup/export' }));
+      panels.el.restoreBackup.addEventListener('click', () => dispatch({ type: 'backup/restore' }));
       panels.el.openDataFolder.addEventListener('click', () => {
         api.openDataFolder().catch(() => {});
       });

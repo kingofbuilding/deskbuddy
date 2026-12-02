@@ -293,11 +293,13 @@
     });
     if (!result.ok) return { state, effects, ok: false, error: result.reason };
 
+    if (result.task === result.previous) return { state, effects, ok: true, task: result.task };
     let next = cloneState(state);
     next.tasks = result.tasks;
 
     if (!result.task.completed) {
-      addEffects(effects, ['persist-tasks']);
+      next.stats = statsModule.undoTaskCompleted(state.stats, result.previous);
+      addEffects(effects, ['persist-tasks', 'persist-stats']);
       return { state: syncBasePet(next), effects, ok: true, task: result.task };
     }
 
@@ -709,12 +711,10 @@
    *  2. 没有关联任务但清单里还有未完成的 -> 弹出任务选择，让用户确认是哪一件；
    *  3. 清单是空的 -> 只结算这一轮专注，并说明情况。
    */
-  function completeAfterFocus(state, effects) {
-    const bubble = state.ui.bubble;
-    const taskId = state.ui.focusTaskId || (bubble && bubble.taskId) || null;
+  function completeAfterFocus(state, effects, taskId) {
     const task = taskId ? tasksModule.findTask(state.tasks, taskId) : null;
 
-    if (task && !task.completed) {
+    if (task) {
       let worked = actTaskToggle(state, { id: task.id, completed: true }, effects).state;
       worked = maybeSettleFocusSession(worked, effects);
       return worked;
@@ -841,7 +841,7 @@
     if (bubble.kind === 'focus_done') {
       switch (action.actionId) {
         case 'complete':
-          return { state: completeAfterFocus(clearBubble(state, effects), effects), effects, ok: true };
+          return { state: completeAfterFocus(clearBubble(state, effects), effects, bubble.taskId || state.ui.focusTaskId), effects, ok: true };
         case 'extend':
           return actFocusExtend(clearBubble(state, effects), { minutes: EXTEND_MINUTES }, effects);
         case 'snooze': {
@@ -1179,7 +1179,7 @@
       const totalMs = next.timers.focus.totalMs || util.minutesToMs(next.settings.focusDurationMinutes);
       const settled = timersModule.settleFocus(next.timers);
       next.timers = settled.state;
-      next.stats = statsModule.recordFocusSession(next.stats, now, util.msToMinutes(totalMs));
+      next.stats = statsModule.recordFocusSession(next.stats, tick.state.focus.endsAt, util.msToMinutes(totalMs));
       addEffects(effects, ['persist-timers', 'persist-stats']);
 
       // 只有阻塞性的主动提醒才拦截；普通信息/闲聊气泡不应吞掉专注结束提醒
@@ -1301,7 +1301,7 @@
         : payload && payload.session && payload.session.stats !== undefined
           ? payload.session.stats
           : undefined;
-    const stats = statsModule.normalizeStats(rawStats, issues);
+    let stats = statsModule.normalizeStats(rawStats, issues);
 
     // 计时状态可能包在 session 里（磁盘格式），也可能直接给 timers（测试/内存）
     const rawTimers =
@@ -1312,6 +1312,10 @@
           : null;
     const restored = timersModule.restore(rawTimers, at);
     for (const issue of restored.issues) issues.push(issue);
+    if (restored.completedFocus) {
+      const { endsAt, totalMs } = restored.completedFocus;
+      stats = statsModule.recordFocusSession(stats, endsAt, util.msToMinutes(totalMs) || settings.focusDurationMinutes);
+    }
 
     let state = createInitialState({ now: at, settings, tasks, stats, timers: restored.state, initiative: payload && payload.session && payload.session.initiative });
     state.timers.breakTimer.intervalMs = util.minutesToMs(settings.breakReminderMinutes);
@@ -1344,6 +1348,7 @@
     return {
       state,
       missed: restored.missed,
+      completedFocus: restored.completedFocus,
       issues,
       recovered: issues.length > 0
     };

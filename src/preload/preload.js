@@ -36,6 +36,9 @@ const api = {
   saveSettings: (settings) => invoke('data:save-settings', settings),
   saveSession: (session) => invoke('data:save-session', session),
 
+  exportBackup: (data) => invoke('backup:export', data),
+  restoreBackup: () => invoke('backup:restore'),
+
   /** 窗口控制 */
   window: {
     beginDrag: () => invoke('window:drag-start'),

@@ -58,6 +58,8 @@
       id: typeof raw.id === 'string' && raw.id.trim() !== '' ? raw.id : util.createId('task'),
       title,
       completed: raw.completed === true,
+      completedDay: raw.completed === true && typeof raw.completedDay === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(raw.completedDay) ? raw.completedDay : null,
       createdAt,
       dueAt,
       completedAt: util.isFiniteNumber(raw.completedAt) && raw.completedAt > 0 ? Math.round(raw.completedAt) : null
@@ -115,6 +117,7 @@
         id: util.createId('task'),
         title: refined.title,
         completed: false,
+        completedDay: null,
         createdAt: util.isFiniteNumber(opts.now) ? opts.now : Date.now(),
         dueAt: util.isFiniteNumber(opts.dueAt) && opts.dueAt > 0 ? Math.round(opts.dueAt) : null,
         completedAt: null
@@ -135,18 +138,14 @@
   function toggleTask(tasks, taskId, options) {
     const opts = isPlainObject(options) ? options : {};
     const now = util.isFiniteNumber(opts.now) ? opts.now : Date.now();
-    let changed = null;
-    const next = (Array.isArray(tasks) ? tasks : []).map((task) => {
-      if (task.id !== taskId) return task;
-      const completed = typeof opts.completed === 'boolean' ? opts.completed : !task.completed;
-      changed = Object.assign({}, task, {
-        completed,
-        completedAt: completed ? now : null
-      });
-      return changed;
+    const previous = findTask(tasks, taskId);
+    if (!previous) return { ok: false, reason: 'not_found', tasks, task: null };
+    const completed = typeof opts.completed === 'boolean' ? opts.completed : !previous.completed;
+    if (completed === previous.completed) return { ok: true, tasks, task: previous, previous };
+    const task = Object.assign({}, previous, {
+      completed, completedAt: completed ? now : null, completedDay: completed ? util.dayKey(now) : null
     });
-    if (!changed) return { ok: false, reason: 'not_found', tasks, task: null };
-    return { ok: true, task: changed, tasks: next };
+    return { ok: true, tasks: tasks.map(item => item === previous ? task : item), task, previous };
   }
 
   function removeTask(tasks, taskId) {

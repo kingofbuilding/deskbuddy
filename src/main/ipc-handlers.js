@@ -6,7 +6,8 @@
  * 所有来自渲染进程的调用都在此集中校验参数与发送者身份。
  */
 
-const { app, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, screen } = require('electron');
+const backup = require('./backup.js');
 const settingsCore = require('../renderer/core/settings.js');
 const tasksCore = require('../renderer/core/tasks.js');
 
@@ -105,6 +106,45 @@ function registerIpcHandlers(ctx) {
     const session = payload && typeof payload === 'object' ? payload : {};
     const saved = store.saveOne('session', session);
     return saved.ok ? { ok: true } : { ok: false, error: saved.error };
+  });
+
+  ipcMain.handle('backup:export', (event, data) => {
+    if (!isFromPetWindow(event)) return { ok: false };
+    try {
+      const position = ctx.currentPetPosition();
+      if (position) data.settings.petPosition = position;
+      return backup.exportBackup(dialog, BrowserWindow.getFocusedWindow() || ctx.getPetWindow(), ctx.ensureStore(), data);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle('backup:restore', (event) => {
+    if (!isFromPetWindow(event)) return { ok: false };
+    const pet = ctx.getPetWindow();
+    let result;
+    try {
+      result = backup.restoreBackup(dialog, BrowserWindow.getFocusedWindow() || pet, ctx.ensureStore());
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    if (!result.ok) return result;
+    const settings = result.data.settings;
+    try {
+      ctx.visits.cancel(false);
+      ctx.clearPopupHome();
+      ctx.activityService.clearVisitEscape();
+      ctx.fxOverlay.hide();
+      const size = ctx.windows.scaledPetSize(settings.petScale);
+      const position = ctx.windows.ensureOnScreen(settings.petPosition, size.width, size.height);
+      pet.setBounds({ ...position, ...size }, false);
+      pet.setAlwaysOnTop(settings.alwaysOnTop, 'screen-saver');
+      ctx.applyLaunchAtLogin(settings.launchAtLogin);
+      ctx.trayManager.refresh();
+    } catch (error) {
+      result.warning = '数据已恢复，部分桌面设置需要重启后生效：' + error.message;
+    }
+    return result;
   });
 
   ipcMain.handle('window:drag-start', () => {

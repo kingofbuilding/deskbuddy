@@ -89,6 +89,9 @@
       launchDesc: doc.getElementById('launch-desc'),
       scaleValue: doc.getElementById('scale-value'),
       settingsDurationRow: doc.getElementById('settings-duration-row'),
+      exportBackup: doc.getElementById('export-backup'),
+      restoreBackup: doc.getElementById('restore-backup'),
+      backupStatus: doc.getElementById('backup-status'),
       dataDir: doc.getElementById('data-dir'),
       openDataFolder: doc.getElementById('open-data-folder'),
       recoverPet: doc.getElementById('recover-pet'),
@@ -139,9 +142,10 @@
     /* ---------------- 任务列表 ---------------- */
 
     function taskSignature(state) {
-      return state.tasks
-        .map((t) => t.id + ':' + (t.completed ? 1 : 0) + ':' + t.title)
-        .join('|');
+      return JSON.stringify(state.tasks.map(task => [
+        task.id, task.title, task.createdAt, task.completed, task.completedAt, task.dueAt,
+        tasksModule.dueState(task, state.now).state
+      ]));
     }
 
     function renderTaskItem(task, state) {
@@ -295,6 +299,7 @@
 
       const activeTaskId = focus.taskId || state.ui.focusTaskId || null;
       const task = activeTaskId ? tasksModule.findTask(state.tasks, activeTaskId) : null;
+      el.focusComplete.textContent = task && task.completed ? '撤销当前任务完成' : '标记当前任务完成';
       el.focusTask.textContent = task ? '任务：' + task.title : '未关联任务';
 
       if (el.focusTaskSelect && doc.activeElement !== el.focusTaskSelect) {
@@ -433,6 +438,8 @@
     /* ---------------- 设置 ---------------- */
 
     function renderSettings(state, appInfo) {
+      el.backupStatus.textContent = state.ui.backupStatus || '';
+      el.exportBackup.disabled = el.restoreBackup.disabled = Boolean(state.ui.backupBusy);
       const recallHelp=doc.getElementById('recall-help');
       if(recallHelp && appInfo && appInfo.recallShortcut===false) recallHelp.textContent='快捷键被其他程序占用；点击任务栏图标或右侧按钮找回。';
       el.lifeSwitch.dataset.on = state.settings.lifeEnabled ? 'true' : 'false';

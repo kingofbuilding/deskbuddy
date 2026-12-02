@@ -62,6 +62,21 @@
     return next;
   }
 
+  function undoTaskCompleted(stats, task) {
+    if (!task.completedDay && !util.isFiniteNumber(task.completedAt)) return stats;
+    const key = task.completedDay || util.dayKey(task.completedAt);
+    if (!stats.days[key] || stats.days[key].completed <= 0) return stats;
+    const next = util.deepClone(stats);
+    next.days[key].completed -= 1;
+    next.totalCompleted = Math.max(0, next.totalCompleted - 1);
+    if (next.lastActiveDay === key && !next.days[key].completed && !next.days[key].focusSessions) {
+      next.lastActiveDay = Object.keys(next.days)
+        .filter(day => next.days[day].completed > 0 || next.days[day].focusSessions > 0)
+        .sort().pop() || '';
+    }
+    return next;
+  }
+
   function recordFocusSession(stats, at, minutes) {
     const next = util.deepClone(stats);
     const day = ensureDay(next, at);
@@ -125,6 +140,7 @@
     createStats,
     normalizeStats,
     recordTaskCompleted,
+    undoTaskCompleted,
     recordFocusSession,
     dayStats,
     computeStreak,

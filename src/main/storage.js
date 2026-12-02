@@ -43,7 +43,7 @@ function writeJsonAtomic(target, data) {
   let fd = null;
   try {
     fd = fs.openSync(tmp, 'w');
-    fs.writeSync(fd, payload, 0, 'utf8');
+    fs.writeFileSync(fd, payload, 'utf8');
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = null;
@@ -111,11 +111,35 @@ function createStore(options) {
   if (!dir) throw new Error('createStore 需要 dir');
 
   const issues = [];
-  const paths = {
-    tasks: path.join(dir, FILES.tasks),
-    settings: path.join(dir, FILES.settings),
-    session: path.join(dir, FILES.session)
-  };
+  // Existing installations keep their original files until the first restore.
+  // A single atomic pointer switches all three files after the inactive set is durable.
+  const pointer = path.join(dir, 'active-data.json');
+  const slots = ['data-a', 'data-b'];
+  const active = readJsonFile(pointer, { backupCorrupt: false });
+  if (active.existed && (!active.ok || !slots.includes(active.data))) {
+    throw new Error('无法读取当前数据目录记录');
+  }
+  let slot = active.ok ? active.data : '';
+  function filesIn(folder) {
+    return Object.fromEntries(Object.entries(FILES).map(([kind, name]) => [kind, path.join(dir, folder, name)]));
+  }
+  const paths = filesIn(slot);
+
+  function replaceAll(data) {
+    const nextSlot = slot === slots[0] ? slots[1] : slots[0];
+    const target = filesIn(nextSlot);
+    fs.mkdirSync(path.join(dir, nextSlot), { recursive: true });
+    for (const kind of Object.keys(FILES)) writeJsonAtomic(target[kind], envelope(kind, data[kind]));
+    writeJsonAtomic(pointer, nextSlot);
+    slot = nextSlot;
+    Object.assign(paths, target);
+  }
+
+  function isManagedPath(file) {
+    const relative = path.relative(fs.realpathSync(dir), path.join(fs.realpathSync(path.dirname(file)), path.basename(file)));
+    const first = relative.split(path.sep)[0].toLowerCase();
+    return slots.includes(first) || [...Object.values(FILES), path.basename(pointer)].includes(relative.toLowerCase());
+  }
 
   function ensureDir() {
     fs.mkdirSync(dir, { recursive: true });
@@ -242,6 +266,8 @@ function createStore(options) {
     loadAll,
     saveOne,
     saveAll,
+    replaceAll,
+    isManagedPath,
     info,
     takeIssues,
     ensureDir

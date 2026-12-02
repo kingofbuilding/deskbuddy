@@ -897,3 +897,98 @@ test('新特性：拖放文本到桌宠自动创建今日待办任务', async ()
   assert.equal(window.__deskbuddySnapshot().tasks, 1);
   assert.match(window.document.getElementById('bubble-text').textContent, /拖放进来的紧急任务/);
 });
+
+test('设置面板备份包含未落盘任务，恢复后待写入的旧任务不会覆盖恢复结果', async () => {
+  const copies = [];
+  const pet = createBridge({
+    exportBackup: async data => { copies.push(structuredClone(data)); return { ok: true }; },
+    restoreBackup: async () => ({ ok: true, data: copies[0] })
+  });
+  const env = await createEnv({ bridge: pet });
+  await waitReady(env);
+  const panel = await createEnv({ panel: 'settings', bridge: createBridge({
+    dispatch: async payload => { pet.emit({ channel: 'app:action', payload }); return { ok: true }; }
+  }) });
+  await waitReady(panel);
+  const doc = panel.window.document;
+  const backup = doc.getElementById('export-backup');
+  const restore = doc.getElementById('restore-backup');
+  assert.ok(backup && restore);
+  env.window.__deskbuddyDispatch({ type: 'tasks/add', title: '备份内容' });
+  backup.click();
+  await wait(15);
+  assert.deepEqual(copies[0].tasks.map(task => task.title), ['备份内容']);
+  assert.ok(copies[0].session.stats);
+  env.window.__deskbuddyDispatch({ type: 'tasks/add', title: '临时改动' });
+  restore.click();
+  await wait(450);
+  assert.equal(env.window.__deskbuddySelfTest().tasks, 1);
+  assert.ok(!pet.calls.saves.some(s => s.kind === 'tasks' && s.tasks.length === 2));
+});
+
+
+test('专注面板可以撤销已完成的关联任务', async () => {
+  const dispatched = [];
+  const bridge = createBridge({ dispatch: async action => { dispatched.push(action); return { ok: true }; } });
+  const env = await createEnv({ panel: 'focus', bridge });
+  await waitReady(env);
+  const state = env.window.DeskBuddy.appState.createInitialState({ now: Date.now() });
+  state.tasks = [{ id: 't', title: '读书', completed: true, completedAt: state.now, createdAt: state.now }];
+  state.ui.focusTaskId = 't';
+  bridge.emit({ channel: 'app:snapshot', payload: state });
+  const button = env.window.document.getElementById('focus-complete');
+  assert.match(button.textContent, /撤销|取消/);
+  button.click();
+  assert.equal(dispatched[0].completed, false);
+});
+
+
+test('恢复后任务面板更新同一条任务的截止时间', async () => {
+  const panel = await createEnv({ panel: 'tasks' });
+  await waitReady(panel);
+  const state = panel.window.DeskBuddy.appState.createInitialState({ now: Date.now() });
+  const task = { id: 'same', title: '读书', createdAt: state.now, completed: false, dueAt: null };
+  const list = panel.window.document.getElementById('task-list-pending');
+  panel.bridge.emit({ channel: 'app:snapshot', payload: { ...state, tasks: [task] } });
+  assert.equal(list.querySelector('.due-overdue'), null);
+  panel.bridge.emit({ channel: 'app:snapshot', payload: { ...state, tasks: [{ ...task, dueAt: state.now - 60000 }] } });
+  assert.ok(list.querySelector('.due-overdue'));
+});
+
+test('恢复等待已经发出的写入，取消恢复会保存等待期间的新任务', async () => {
+  let releaseWrite;
+  let startedWrite;
+  const writing = new Promise(resolve => { startedWrite = resolve; });
+  const release = new Promise(resolve => { releaseWrite = resolve; });
+  let choose;
+  let opened = false;
+  let disk = [];
+  const bridge = createBridge({
+    saveTasks: async tasks => {
+      startedWrite();
+      await release;
+      disk = tasks.map(task => task.title);
+      return { ok: true };
+    },
+    restoreBackup: async () => {
+      opened = true;
+      return new Promise(resolve => { choose = resolve; });
+    }
+  });
+  const env = await createEnv({ bridge });
+  await waitReady(env);
+  const dispatch = env.window.__deskbuddyDispatch;
+  dispatch({ type: 'tasks/add', title: '第一项' });
+  await writing;
+  const restore = dispatch({ type: 'backup/restore' });
+  await wait(5);
+  assert.equal(opened, false);
+  releaseWrite();
+  await wait(5);
+  assert.equal(opened, true);
+  dispatch({ type: 'tasks/add', title: '第二项' });
+  choose({ canceled: true });
+  await restore;
+  await wait(0);
+  assert.deepEqual(Array.from(disk), ['第一项', '第二项']);
+});
